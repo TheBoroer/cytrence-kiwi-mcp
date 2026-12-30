@@ -54,6 +54,10 @@ const SHRINK_CONFIRMATIONS = 3;
 const AREA_EPSILON = 0.004;
 /** Luma above this is picture. Bars are pure black and stay under about 10 after JPEG. */
 const BAR_LUMA = 24;
+const THUMB_WIDTH = 160;
+const THUMB_HEIGHT = 90;
+/** Luma steps up to this are capture and JPEG noise, not a change. */
+const THUMB_NOISE = 12;
 
 /**
  * Grabs frames from the Kiwi's UVC capture interface through ffmpeg. A background
@@ -254,6 +258,11 @@ export class VideoCapture {
     for (const listener of this.subscribers) listener(snap);
   }
 
+  /** A small grayscale copy of a frame, for `frameDifference`. */
+  thumbnail(snap: Snapshot): Promise<Buffer> {
+    return this.decodeGray(snap.jpeg, THUMB_WIDTH * THUMB_HEIGHT, `scale=${THUMB_WIDTH}:${THUMB_HEIGHT}:flags=area,format=gray`);
+  }
+
   // ---- black bars ------------------------------------------------------------
 
   /** Starts a background bar check on this frame unless one is running or one ran recently. */
@@ -306,10 +315,10 @@ export class VideoCapture {
   }
 
   /** Decodes a JPEG to 8-bit luma, one byte per pixel. */
-  private decodeGray(jpeg: Buffer, pixels: number): Promise<Buffer> {
+  private decodeGray(jpeg: Buffer, pixels: number, filter = "format=gray"): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const args = ["-hide_banner", "-loglevel", "error", "-f", "jpeg_pipe", "-i", "pipe:0"];
-      args.push("-frames:v", "1", "-vf", "format=gray", "-f", "rawvideo", "pipe:1");
+      args.push("-frames:v", "1", "-vf", filter, "-f", "rawvideo", "pipe:1");
       const proc = spawn(this.opts.ffmpegPath, args, { stdio: ["pipe", "pipe", "pipe"], timeout: 5_000 });
       const out: Buffer[] = [];
       const err: Buffer[] = [];
@@ -455,6 +464,14 @@ export async function detectKiwiVideoDevice(ffmpegPath = "ffmpeg"): Promise<stri
   throw new Error(
     "No Kiwi capture device found. Check that the Kiwi's host cable is connected and that the target is sending video. Set KIWI_VIDEO_DEVICE to override.",
   );
+}
+
+/** Fraction (0..1) of a thumbnail's pixels that clearly differ between two frames. */
+export function frameDifference(a: Uint8Array, b: Uint8Array): number {
+  if (a.length !== b.length) return 1;
+  let changed = 0;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i]! - b[i]!) > THUMB_NOISE) changed++;
+  return a.length ? changed / a.length : 0;
 }
 
 /** Reads width/height from the first SOFn marker of a JPEG. */

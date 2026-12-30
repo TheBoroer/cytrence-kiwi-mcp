@@ -60,6 +60,9 @@ const screenshotFlag = z
   .describe("Return a screenshot after the action once the UI has settled (default false)");
 const button = z.enum(["left", "right", "middle", "back", "forward"]).optional().describe("Mouse button (default left)");
 
+/** Below the 60 s after which many MCP clients give up on a tool call. */
+const MAX_WAIT_SECONDS = 50;
+
 const inputAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 
 /** Builds an MCP server exposing the Kiwi tools. Cheap enough to call once per HTTP request. */
@@ -156,6 +159,31 @@ export function createKiwiServer(kiwi: Kiwi, hooks?: AgentHooks): McpServer {
       guarded(async () => {
         try {
           return { content: snapshotContent(await kiwi.screenshot()) };
+        } catch (err) {
+          return errorResult((err as Error).message);
+        }
+      }),
+  );
+
+  server.registerTool(
+    "wait_for_change",
+    {
+      title: "Wait for the screen",
+      description:
+        'Wait for the target\'s screen instead of taking screenshots in a loop, e.g. during a boot, an install, or a page load. until "change" returns as soon as the screen differs from your last screenshot; "still" returns once it has held still for 1.5 s. Small changes like a blinking cursor or a clock are ignored. Always returns a screenshot, also when the time runs out.',
+      inputSchema: z.object({
+        until: z.enum(["change", "still"]).optional().describe('What to wait for (default "change")'),
+        timeout_seconds: z.number().min(1).max(MAX_WAIT_SECONDS).optional().describe("Give up after this long (default 30)"),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ until = "change", timeout_seconds = 30 }) =>
+      guarded(async () => {
+        try {
+          const { met, waitedMs, snap } = await kiwi.waitFor(until, timeout_seconds * 1000);
+          const after = `${(waitedMs / 1000).toFixed(1)} s`;
+          const outcome = until === "change" ? ["The screen changed", "No change"] : ["The screen is still", "Still changing"];
+          return { content: [{ type: "text", text: `${met ? outcome[0] : outcome[1]} after ${after}` }, ...snapshotContent(snap)] };
         } catch (err) {
           return errorResult((err as Error).message);
         }

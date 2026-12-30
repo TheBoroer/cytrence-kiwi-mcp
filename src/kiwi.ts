@@ -8,7 +8,7 @@ import {
   absoluteMouseReport,
   keyboardReport,
 } from "./protocol.js";
-import { type FrameArea, type Snapshot, VideoCapture } from "./video.js";
+import { type FrameArea, type Snapshot, VideoCapture, frameDifference } from "./video.js";
 
 export type ButtonName = "left" | "right" | "middle" | "back" | "forward";
 export type ScrollDirection = "up" | "down" | "left" | "right";
@@ -28,6 +28,19 @@ const MULTI_CLICK_GAP_MS = 80;
 const SCROLL_STEP_MS = 25;
 
 export const MAX_TEXT_LENGTH = 5000;
+
+/** Less of the screen than this (a blinking cursor, a clock) doesn't count as a change. */
+const CHANGE_THRESHOLD = 0.005;
+const WAIT_POLL_MS = 250;
+/** How long the screen has to hold still to count as settled. */
+const STILL_MS = 1_500;
+
+export interface WaitResult {
+  /** False when the timeout ran out first. */
+  met: boolean;
+  waitedMs: number;
+  snap: Snapshot;
+}
 
 /** [pan, wheel] per notch, HID convention (no natural scrolling). */
 const SCROLL_VECTORS: Record<ScrollDirection, [number, number]> = {
@@ -62,6 +75,8 @@ export class Kiwi {
   readonly link: KiwiLink;
   readonly video: VideoCapture;
   private screen: ScreenSize;
+  /** The last screenshot handed out, which `waitFor("change")` compares against. */
+  private lastSeen: Snapshot | undefined;
   /** Last absolute position sent (0..32767), so scrolls and clicks without coordinates stay put. */
   private abs: { x: number; y: number } | undefined;
 
@@ -99,7 +114,36 @@ export class Kiwi {
   async screenshot(): Promise<Snapshot> {
     const snap = await this.video.snapshot();
     this.screen = { width: snap.width, height: snap.height };
+    this.lastSeen = snap;
     return snap;
+  }
+
+  /**
+   * Waits until the screen differs from the last screenshot ("change"), or has stopped
+   * changing ("still"). Starting from the last screenshot means a change that happened
+   * between an action and this call isn't missed.
+   */
+  async waitFor(until: "change" | "still", timeoutMs: number): Promise<WaitResult> {
+    const started = Date.now();
+    const deadline = started + timeoutMs;
+    let reference = await this.video.thumbnail(this.lastSeen ?? (await this.screenshot()));
+    let stillSince = started;
+    for (;;) {
+      const snap = await this.screenshot();
+      const now = await this.video.thumbnail(snap);
+      const changed = frameDifference(reference, now) >= CHANGE_THRESHOLD;
+      let met = changed;
+      if (until === "still") {
+        // Compare with the frame the calm started at, so a slow fade isn't mistaken for calm.
+        if (changed) {
+          reference = now;
+          stillSince = Date.now();
+        }
+        met = !changed && Date.now() - stillSince >= STILL_MS;
+      }
+      if (met || Date.now() >= deadline) return { met, waitedMs: Date.now() - started, snap };
+      await sleep(Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now())));
+    }
   }
 
   /** Waits for the target UI to react, then captures it. */

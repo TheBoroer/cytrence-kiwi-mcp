@@ -140,6 +140,7 @@ expose the port to a network.
 | Tool | What it does |
 | --- | --- |
 | `screenshot` | Capture the target screen as a JPEG (1280x720 by default). All coordinates refer to this image. |
+| `wait_for_change` | Wait until the screen changes, or until it holds still, then return a screenshot. Saves polling during boots, installs, and page loads. |
 | `click` | Click at (x, y); supports right/middle buttons, double and triple clicks, and held modifiers (e.g. `cmd`). |
 | `mouse_move` | Move the pointer without clicking (hover). |
 | `drag` | Press, move smoothly, release. For selections, sliders, and drag-and-drop. |
