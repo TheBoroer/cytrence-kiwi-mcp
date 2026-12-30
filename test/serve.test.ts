@@ -126,6 +126,12 @@ test("device_info reports the viewer link, and open_viewer leaves an open viewer
   }
 });
 
+test("the viewer's script is valid JavaScript", () => {
+  const script = /<script>([\s\S]*)<\/script>/.exec(VIEWER_HTML)?.[1];
+  assert.ok(script);
+  assert.doesNotThrow(() => new Function(script));
+});
+
 test("every key combo in the viewer's Send keys menu parses", () => {
   const combos = [...VIEWER_HTML.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]).filter((v) => v && v !== "custom");
   assert.ok(combos.length > 10);

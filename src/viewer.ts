@@ -47,6 +47,7 @@ export const VIEWER_HTML = String.raw`<!doctype html>
   #log .you .who { color: var(--warn); }
   #log .system .who { color: var(--dim); }
   #log time { display: block; color: var(--dim); font-size: 11px; }
+  #sound[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
   .hint { color: var(--dim); font-size: 12px; padding: 8px 12px; border-top: 1px solid var(--line); }
 </style>
 </head>
@@ -98,6 +99,7 @@ export const VIEWER_HTML = String.raw`<!doctype html>
   </form>
   <button id="paste" type="button" title="Type the text on your clipboard into the target">Paste</button>
   <button id="release" type="button" title="Release every key and mouse button">Release all</button>
+  <button id="sound" type="button" aria-pressed="false" title="Play the target's sound">Sound</button>
   <span id="msg"></span>
   <button id="panelToggle" type="button" aria-controls="panel" aria-expanded="false" aria-label="Activity" title="Show activity"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M10 2.75v10.5"/></svg></button>
 </header>
@@ -256,6 +258,59 @@ export const VIEWER_HTML = String.raw`<!doctype html>
       showMsg("Typing " + text.length + " characters...", false, true);
       return post("/input", { events: [{ t: "paste", text: text }] }).then(function () { showMsg("Pasted"); });
     }).catch(function () {}).then(function () { btn.disabled = false; });
+  });
+
+  // ---- sound ------------------------------------------------------------------
+  // The Kiwi's HDMI audio is an ordinary audio input on this computer, so the page plays it
+  // directly. Going through ffmpeg would crackle: its AVFoundation input skips audio packets.
+  var sound = null;
+  function findKiwiInput() {
+    return navigator.mediaDevices.enumerateDevices().then(function (devices) {
+      return devices.filter(function (d) {
+        return d.kind === "audioinput" && /cytrence|kiwi/i.test(d.label) && !/^(default|communications)$/.test(d.deviceId);
+      })[0];
+    });
+  }
+  function stopTracks(stream) { stream.getTracks().forEach(function (t) { t.stop(); }); }
+  function openKiwiSound() {
+    if (!navigator.mediaDevices) return Promise.reject(new Error("This browser can't play the Kiwi's sound"));
+    return findKiwiInput().then(function (device) {
+      if (device) return device;
+      // Browsers hide device names until you allow audio input once. That first request
+      // can't name the Kiwi, so whatever it opens is closed again unheard.
+      return navigator.mediaDevices.getUserMedia({ audio: true }).then(stopTracks).then(findKiwiInput);
+    }).then(function (device) {
+      if (!device) throw new Error("No Kiwi audio input found on this computer");
+      return navigator.mediaDevices.getUserMedia({ audio: {
+        deviceId: { exact: device.deviceId }, channelCount: 2,
+        // These are for voices and would mangle everything else.
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false
+      } });
+    });
+  }
+  function stopSound() {
+    var s = sound;
+    sound = null;
+    $("sound").setAttribute("aria-pressed", "false");
+    if (s && s.stream) { s.player.srcObject = null; stopTracks(s.stream); }
+  }
+  $("sound").addEventListener("click", function () {
+    if (sound) { stopSound(); return; }
+    var s = sound = { player: new Audio(), stream: null };
+    $("sound").setAttribute("aria-pressed", "true");
+    openKiwiSound().then(function (stream) {
+      if (sound !== s) { stopTracks(stream); return; } // Turned off while the browser was asking.
+      s.stream = stream;
+      stream.getAudioTracks()[0].addEventListener("ended", function () {
+        if (sound === s) { stopSound(); showMsg("The Kiwi's sound stopped", true); }
+      });
+      s.player.srcObject = stream;
+      return s.player.play();
+    }).catch(function (err) {
+      if (sound !== s) return;
+      stopSound();
+      showMsg(err.name === "NotAllowedError" ? "Allow microphone access for this page to hear the Kiwi" : err.message || "No sound", true);
+    });
   });
 
   // ---- activity panel ---------------------------------------------------------

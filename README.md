@@ -71,6 +71,10 @@ In the viewer, click the screen to drive the target's mouse, click again to capt
 (green border), and type and scroll as usual. Shortcuts your own computer grabs first, like cmd+tab
 or ctrl+alt+delete, are in the "Send keys" menu. Pick "Custom..." there for any other combo.
 
+"Sound" plays the target's HDMI audio. It's off until you press it. The browser asks for microphone access the first
+time, because it treats every audio input as a microphone; the viewer only plays the Kiwi's input, and the sound never
+leaves your browser.
+
 "Paste" types your computer's clipboard into the target, one keystroke at a time, so it works
 wherever the target's cursor is (login screens and BIOS included). The browser asks for clipboard
 permission the first time; if it won't share, you get a box to paste into instead. Only US-keyboard

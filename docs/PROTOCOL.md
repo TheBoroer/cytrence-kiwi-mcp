@@ -36,7 +36,7 @@ On the host, the Kiwi shows up as a USB hub with two devices behind it:
 | Interface | What it is | Used here for |
 | --- | --- | --- |
 | UVC camera, listed as `Cytrence Kiwi (<serial>)` | HDMI capture, up to 1920x1080 | Screenshots |
-| UAC audio | HDMI audio | Not used |
+| UAC audio | HDMI audio | Sound in the live viewer, played by the browser |
 | Vendor HID | Video-chip control via feature reports | Not used |
 
 **`USB Serial`, a WCH CH340** (VID `0x1a86`, PID `0x7523`)
