@@ -4,6 +4,7 @@ import * as z from "zod";
 import { type Kiwi, MAX_TEXT_LENGTH } from "./kiwi.js";
 import type { Snapshot } from "./video.js";
 import { openInBrowser } from "./browser.js";
+import { REMOTE_BUTTONS, REMOTE_BUTTON_NAMES } from "./remote.js";
 
 // package.json is the single source of truth for the version. It sits one
 // level above both src/tools.ts (tsx) and dist/tools.js (built).
@@ -283,6 +284,26 @@ export function createKiwiServer(kiwi: Kiwi, hooks?: AgentHooks): McpServer {
       act(async () => {
         await kiwi.pressKeys(keys, { repeat, holdMs: hold_ms });
         return `Pressed ${keys}${repeat && repeat > 1 ? ` x${repeat}` : ""}`;
+      }, screenshot),
+  );
+
+  server.registerTool(
+    "remote_button",
+    {
+      title: "Press a remote button",
+      description:
+        "Press a TV-remote button, for Android TV and other targets built for a remote, where moving the highlight works better than clicking. up/down/left/right move the highlight and select activates it. back, home, menu, and play_pause work on Android and Linux; other systems may ignore them.",
+      inputSchema: z.object({
+        button: z.enum(REMOTE_BUTTON_NAMES),
+        repeat: z.number().int().min(1).max(100).optional().describe("Press the button this many times (default 1)"),
+        screenshot: screenshotFlag,
+      }),
+      annotations: inputAnnotations,
+    },
+    async ({ button, repeat, screenshot }) =>
+      act(async () => {
+        await kiwi.pressKeys(REMOTE_BUTTONS[button], { repeat });
+        return `Pressed remote ${button}${repeat && repeat > 1 ? ` x${repeat}` : ""}`;
       }, screenshot),
   );
 

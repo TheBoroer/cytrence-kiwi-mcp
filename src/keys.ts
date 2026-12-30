@@ -88,6 +88,12 @@ const KEY_CODES: Record<string, number> = {
   numlock: 0x53,
   menu: 0x65,
   application: 0x65,
+  mute: 0x7f,
+  volumeup: 0x80,
+  volumedown: 0x81,
+  // Not in the HID keyboard table: Linux (and so Android) reads these codes from any USB keyboard.
+  playpause: 0xe8,
+  back: 0xf1,
 };
 
 for (let i = 0; i < 26; i++) KEY_CODES[String.fromCharCode(97 + i)] = 0x04 + i;

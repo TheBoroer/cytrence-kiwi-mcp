@@ -1,3 +1,5 @@
+import { REMOTE_BUTTONS } from "./remote.js";
+
 /**
  * The live viewer served at `/` by `serve`. Self-contained on purpose: no build step,
  * no external assets. Video is an MJPEG <img>; input is posted to /input in order,
@@ -37,6 +39,10 @@ export const VIEWER_HTML = String.raw`<!doctype html>
   #stage:focus #screen { border-color: var(--accent); }
   #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--dim); pointer-events: none; white-space: pre-line; }
   #overlay[hidden] { display: none; }
+  #remote { position: absolute; right: 20px; bottom: 20px; display: grid; grid-template-columns: repeat(3, 48px); gap: 6px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; opacity: .92; }
+  #remote[hidden] { display: none; }
+  #remote button { height: 40px; padding: 0; }
+  #remoteToggle[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
   aside { width: 280px; flex-shrink: 0; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
   aside[hidden] { display: none; }
   aside h2 { margin: 0; padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; border-bottom: 1px solid var(--line); }
@@ -97,6 +103,7 @@ export const VIEWER_HTML = String.raw`<!doctype html>
     <button>Send</button>
   </form>
   <button id="paste" type="button" title="Type the text on your clipboard into the target">Paste</button>
+  <button id="remoteToggle" type="button" aria-controls="remote" aria-expanded="false" title="Show TV-remote buttons">Remote</button>
   <button id="release" type="button" title="Release every key and mouse button">Release all</button>
   <span id="msg"></span>
   <button id="panelToggle" type="button" aria-controls="panel" aria-expanded="false" aria-label="Activity" title="Show activity"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M10 2.75v10.5"/></svg></button>
@@ -105,6 +112,20 @@ export const VIEWER_HTML = String.raw`<!doctype html>
   <div id="stage" tabindex="0">
     <img id="screen" alt="" draggable="false">
     <div id="overlay">Connecting to video...</div>
+    <div id="remote" role="group" aria-label="Remote" hidden>
+      <button type="button" data-remote="back" title="Back" aria-label="Back">Back</button>
+      <button type="button" data-remote="up" title="Up" aria-label="Up">&#9650;</button>
+      <button type="button" data-remote="home" title="Home" aria-label="Home">Home</button>
+      <button type="button" data-remote="left" title="Left" aria-label="Left">&#9664;</button>
+      <button type="button" data-remote="select" title="Select" aria-label="Select">OK</button>
+      <button type="button" data-remote="right" title="Right" aria-label="Right">&#9654;</button>
+      <button type="button" data-remote="menu" title="Menu" aria-label="Menu">Menu</button>
+      <button type="button" data-remote="down" title="Down" aria-label="Down">&#9660;</button>
+      <button type="button" data-remote="play_pause" title="Play or pause" aria-label="Play or pause">&#9199;</button>
+      <button type="button" data-remote="volume_down" title="Volume down" aria-label="Volume down">Vol-</button>
+      <button type="button" data-remote="mute" title="Mute" aria-label="Mute">Mute</button>
+      <button type="button" data-remote="volume_up" title="Volume up" aria-label="Volume up">Vol+</button>
+    </div>
   </div>
   <aside id="panel" hidden>
     <h2>Activity</h2>
@@ -236,6 +257,22 @@ export const VIEWER_HTML = String.raw`<!doctype html>
     e.preventDefault();
     var combo = $("combo").value === "custom" ? $("customCombo").value.trim() : $("combo").value;
     if (combo) enqueue({ t: "combo", combo: combo });
+  });
+
+  // ---- remote ---------------------------------------------------------------
+  var REMOTE = ${JSON.stringify(REMOTE_BUTTONS)};
+  $("remoteToggle").addEventListener("click", function () {
+    var open = $("remote").hidden;
+    $("remote").hidden = !open;
+    $("remoteToggle").setAttribute("aria-expanded", String(open));
+  });
+  $("remote").addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-remote]");
+    if (btn) enqueue({ t: "combo", combo: REMOTE[btn.dataset.remote] });
+  });
+  // The stage forwards keys to the target, so keep Enter and Space on a remote button to the button itself.
+  ["keydown", "keyup"].forEach(function (type) {
+    $("remote").addEventListener(type, function (e) { e.stopPropagation(); });
   });
 
   // ---- paste ------------------------------------------------------------------

@@ -71,6 +71,10 @@ In the viewer, click the screen to drive the target's mouse, click again to capt
 (green border), and type and scroll as usual. Shortcuts your own computer grabs first, like cmd+tab
 or ctrl+alt+delete, are in the "Send keys" menu. Pick "Custom..." there for any other combo.
 
+"Remote" shows TV-remote buttons over the video, for targets like Android TV where moving a highlight works
+better than clicking. Back, Home, Menu, and play/pause are sent the way Linux and Android expect them from a USB
+keyboard, so other systems may ignore them.
+
 "Paste" types your computer's clipboard into the target, one keystroke at a time, so it works
 wherever the target's cursor is (login screens and BIOS included). The browser asks for clipboard
 permission the first time; if it won't share, you get a box to paste into instead. Only US-keyboard
@@ -146,6 +150,7 @@ expose the port to a network.
 | `scroll` | Wheel scroll up/down/left/right over a point. |
 | `type_text` | Type text with US-layout keystrokes. `\n` presses Enter and `\t` presses Tab. |
 | `press_keys` | Press a key or shortcut: `enter`, `cmd+space`, `ctrl+alt+delete`, `shift+tab`, `f5`... |
+| `remote_button` | Press a TV-remote button: arrows, select, back, home, menu, play/pause, volume. For Android TV and similar targets. |
 | `release_all` | Release every key and button (if something seems stuck). |
 | `set_hid_mode` | Switch between normal HID and legacy boot-protocol HID (some BIOS screens need legacy). |
 | `device_info` | Live viewer link, Kiwi model, firmware and bootloader versions, ports in use, and recent device log lines. |
