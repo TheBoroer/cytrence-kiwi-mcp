@@ -116,11 +116,13 @@ Type `0x190` (keyboard), body = HID boot keyboard report with Left GUI (`0x08`) 
 | `0x0078` (120) | KiwiConfig | 20 bytes | Overwrites the device config **and saves it to flash**. Not used here (see below). |
 | `0x0096` (150) | TargetConfig | `[deviceType, enable]` | Turns target-side USB functions on or off (`0` = USB HID, `1` = mass storage). Not used here. |
 | `0x00C8` (200) | Info request | `01 00` | Answered with a `0x12C` log line and a `0x64` KiwiInfo frame. |
+| `0x00C8` (200) | State request | `02 00` | Answered with a `0x65` KiwiState frame (seen on a Kiwi+ v2). The app sends it after it gets the KiwiInfo. |
 | `0x0190` (400) | Keyboard | 8 bytes | Standard HID boot keyboard report: `modifiers, 0, key1..key6`. |
 | `0x019A` (410) | Relative mouse | 5 bytes | `u8 buttons, i8 dx, i8 dy, i8 wheel, i8 pan` |
 | `0x019B` (411) | Absolute mouse | 7 bytes | `u8 buttons, u16 x, u16 y, i8 wheel, i8 pan`; x and y are 0..32767 across the whole screen |
 | `0x01A4` (420) | (unknown) | ? | Handled by the firmware next to the keyboard queue; the app sends it from a background thread (likely text paste/macros). Not used. |
 | `0x01AE` (430) | HID boot mode | `[mode]` | `1` = legacy/boot-protocol HID, `0` = normal. This is the app's "Change to legacy keyboard temporarily" / "Change to normal keyboard" button. |
+| `0x0227` (551) | Side pin | 8 bytes: pin, mode, mode data | Mode 1 input `[pullUp, pullDown]`, 2 output `[level]`, 3 pulse `[level, u32 ms]` (unaligned). From the app's code, not tried on hardware. |
 | `0x0BC2` (3010) | Reboot to bootloader | empty | Reboots the MCU into its USB bootloader. **Never sent by this server** (see "Messages this server never sends"). |
 
 Mouse buttons: bit 0 left, bit 1 right, bit 2 middle, bit 3 back, bit 4 forward.
@@ -140,21 +142,47 @@ screenshot says, with no pointer acceleration involved.
 | --- | --- | --- |
 | `0x0064` (100) | KiwiInfo | 132 bytes, layout below |
 | `0x012C` (300) | Log message | `u16 level`, then a NUL-terminated string |
-| ? | KiwiState | Periodic status (temperature, IO state, "shared usb/sd"). The app logs it as `KiwiState: states %08X, temperature %hhuC, ...`. It never arrived without the app's handshake, so its type is unknown. |
+| `0x0065` (101) | KiwiState | 12 bytes, layout below. Sent in reply to a state request |
 
 KiwiInfo layout (firmware 2.10):
 
 ```
 0x00  01 00 04 00 ...          header fields, not decoded
 0x0C  "Kiwi (v1.1/B)\0"        model
+0x30  6 bytes + 6 bytes         MAC addresses of the host's and the target's adapter (Kiwi+ Net)
 0x4C  u16 2, u16 8             bootloader version 2.8
 0x50  "2026.03.02T23:06:34Z\0" bootloader build
 0x65  u16 2, u16 10            firmware version 2.10
 0x69  "2026.07.17T17:56:20Z\0" firmware build
-0x7E  01 00 ...                sku 1, gpios, features
+0x7E  u8 1                     sku: 1 Standard, 2 Kiwi+
+0x7F  u32 0                    features: bit 2 shared USB, bit 3 shared storage, bit 4 network
+0x83  u8 0                     number of side pins
 ```
 
 The app logs the same fields as `sku 1, firmware 2.10, 2026.07.17T17:56:20Z  boot 2.8, 2026.03.02T23:06:34Z  gpios 0 features 0x0`.
+
+The features and pins were matched against the app's code and a Kiwi+ Net v2, which reports sku 2, features `0x10`, 3 pins.
+
+KiwiState layout (firmware 2.8):
+
+```
+0x00  8 bytes   states, not decoded
+0x08  u8        side pins, 2 bits each from pin 0: level, then whether the pin is set up
+0x09  u8        temperature in C
+0x0A  u8        shared USB or storage: 0 disconnected, 1 host, 2 target
+0x0B  u8        network link: 0 off, 1 on
+```
+
+### ATX board on the side pins
+
+Pin numbers as the official app uses them. The LED reads low while lit.
+
+| Side pins | Power button | Reset button | Power LED |
+| --- | --- | --- | --- |
+| 3 (Kiwi+) | 0 | none | 1 |
+| 6 (Kiwi Pro) | 2 | 0 | 3 |
+
+Pins 0 and 1 are also the UART, so a board and a serial console can't share them.
 
 ## Device behavior
 

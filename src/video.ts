@@ -20,7 +20,7 @@ export interface VideoOptions {
   idleStopMs?: number;
   jpegQuality?: number;
   /** Look for black bars around the target's picture (see `findActiveArea`). Default true. */
-  detectBars?: boolean;
+  detectBars?: () => boolean;
   log?: (message: string) => void;
 }
 
@@ -88,7 +88,7 @@ export class VideoCapture {
       streamFps: options.streamFps ?? 10,
       idleStopMs: options.idleStopMs ?? 60_000,
       jpegQuality: options.jpegQuality ?? 4,
-      detectBars: options.detectBars ?? true,
+      detectBars: options.detectBars ?? (() => true),
     };
     this.log = options.log ?? ((m) => console.error(`[kiwi-video] ${m}`));
   }
@@ -258,7 +258,11 @@ export class VideoCapture {
 
   /** Starts a background bar check on this frame unless one is running or one ran recently. */
   private maybeCheckArea(snap: Snapshot): void {
-    if (!this.opts.detectBars || this.areaCheck) return;
+    if (this.areaCheck) return;
+    if (!this.opts.detectBars()) {
+      this.area = undefined;
+      return;
+    }
     // Until a check succeeds (a dark screen can't be read), retry sooner, but never every frame.
     const interval = this.area ? AREA_CHECK_MS : AREA_RETRY_MS;
     if (snap.capturedAt - this.areaCheckedAt < interval) return;

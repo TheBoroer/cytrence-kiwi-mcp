@@ -4,9 +4,12 @@ import {
   FrameDecoder,
   INFO_REQUEST_BODY,
   type KiwiInfo,
+  type KiwiState,
   MsgType,
+  STATE_REQUEST_BODY,
   encodeFrame,
   parseKiwiInfo,
+  parseKiwiState,
   parseLogMessage,
 } from "./protocol.js";
 
@@ -212,6 +215,17 @@ export class KiwiLink {
     return this.exclusive(async () => {
       await this.open();
       return this.requestInfoUnlocked(attempts, timeoutMs);
+    });
+  }
+
+  /** Asks for temperature, network link, and pins. Undefined when the firmware doesn't answer. */
+  requestState(timeoutMs = 600): Promise<KiwiState | undefined> {
+    return this.exclusive(async () => {
+      await this.open();
+      const reply = this.waitFor(MsgType.KiwiState, timeoutMs);
+      await this.send(MsgType.InfoRequest, STATE_REQUEST_BODY);
+      const frame = await reply;
+      return frame && parseKiwiState(frame.body);
     });
   }
 
