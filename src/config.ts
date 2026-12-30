@@ -6,8 +6,11 @@ export interface KiwiConfig {
   captureSize: string;
   screenshotWidth: number;
   videoIdleMs: number;
-  /** Frames per second ffmpeg streams. `undefined` means the default: 10, or 20 under `serve`. */
-  streamFps?: number;
+  /** Frames per second kept ready for the agent's screenshots. */
+  streamFps: number;
+  /** Width and frame rate of the live viewer's video. */
+  viewerWidth: number;
+  viewerFps: number;
   ffmpegPath: string;
   invertScroll: boolean;
   keyDelayMs: number;
@@ -43,7 +46,9 @@ export function loadConfig(): KiwiConfig {
     captureSize: process.env.KIWI_CAPTURE_SIZE || "1920x1080",
     screenshotWidth: intEnv("KIWI_SCREENSHOT_WIDTH", 1280),
     videoIdleMs: intEnv("KIWI_VIDEO_IDLE_MS", 60_000),
-    streamFps: process.env.KIWI_VIDEO_FPS ? Math.max(1, Math.min(60, intEnv("KIWI_VIDEO_FPS", 10))) : undefined,
+    streamFps: Math.max(1, Math.min(60, intEnv("KIWI_VIDEO_FPS", 10))),
+    viewerWidth: Math.max(320, intEnv("KIWI_VIEWER_WIDTH", 1920)),
+    viewerFps: Math.max(1, Math.min(60, intEnv("KIWI_VIEWER_FPS", 30))),
     ffmpegPath: process.env.FFMPEG_PATH || "ffmpeg",
     invertScroll: boolEnv("KIWI_INVERT_SCROLL", false),
     keyDelayMs: intEnv("KIWI_KEY_DELAY_MS", 12),

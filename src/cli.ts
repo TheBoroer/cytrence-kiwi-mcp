@@ -18,6 +18,7 @@
 import { writeFile } from "node:fs/promises";
 import { loadConfig } from "./config.js";
 import { type ButtonName, Kiwi, type ScrollDirection } from "./kiwi.js";
+import { Settings, settingsFile } from "./settings.js";
 
 const USAGE = `usage:
   kiwi info
@@ -38,7 +39,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  const kiwi = new Kiwi({ ...loadConfig(), videoIdleMs: 0 });
+  const config = { ...loadConfig(), videoIdleMs: 0 };
+  const kiwi = new Kiwi(config, new Settings(config, settingsFile()));
   const num = (i: number) => {
     const value = Number(args[i]);
     if (!Number.isFinite(value)) throw new Error(`Argument ${i + 1} must be a number\n${USAGE}`);

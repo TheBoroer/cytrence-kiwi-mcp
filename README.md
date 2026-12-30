@@ -148,7 +148,7 @@ expose the port to a network.
 | `press_keys` | Press a key or shortcut: `enter`, `cmd+space`, `ctrl+alt+delete`, `shift+tab`, `f5`... |
 | `release_all` | Release every key and button (if something seems stuck). |
 | `set_hid_mode` | Switch between normal HID and legacy boot-protocol HID (some BIOS screens need legacy). |
-| `device_info` | Live viewer link, Kiwi model, firmware and bootloader versions, ports in use, and recent device log lines. |
+| `device_info` | Live viewer link, Kiwi model, firmware and bootloader versions, temperature, which extras it has (Kiwi+ Net's network link and so on), ports in use, and recent device log lines. |
 | `open_viewer` | Open the live viewer in your browser, unless a viewer tab is already open. |
 | `take_over` | Take the Kiwi from another agent session (stdio only, after you agree). |
 
@@ -168,7 +168,9 @@ All settings are optional environment variables.
 | `KIWI_CAPTURE_SIZE` | `1920x1080` | Capture mode requested from the Kiwi. |
 | `KIWI_SCREENSHOT_WIDTH` | `1280` | Width of screenshots sent to the agent (height keeps the aspect ratio). |
 | `KIWI_VIDEO_IDLE_MS` | `60000` | Stop the background ffmpeg stream after this much idle time. `0` runs ffmpeg once per screenshot. The stream stays up while a viewer is open. |
-| `KIWI_VIDEO_FPS` | `10` (`20` under `serve`) | Frames per second of the background stream. |
+| `KIWI_VIDEO_FPS` | `10` | Frames per second kept ready for the agent's screenshots. |
+| `KIWI_VIEWER_WIDTH` | `1920` | Width of the live viewer's video. The agent's screenshots keep their own size. |
+| `KIWI_VIEWER_FPS` | `30` | Frames per second of the live viewer's video, up to 60. The viewer's Kiwi panel can also switch between 30 and 60. Lower it (or the width) if ffmpeg uses too much CPU while a viewer is open. |
 | `KIWI_PORT` | `7523` | Viewer port (same as `--port`). Stdio sessions also use it to tell which one has the Kiwi, so give every session the same port. |
 | `KIWI_INVERT_SCROLL` | off | Flip scroll direction, for targets with natural scrolling. |
 | `KIWI_KEY_DELAY_MS` | `12` | Delay between keyboard reports while typing. |
@@ -176,6 +178,7 @@ All settings are optional environment variables.
 | `KIWI_AUTO_RESUME_MS` | `15000` | After you take over in the viewer, give control back to the agent once you've sent no input for this long. `0` keeps it paused until you press Resume. |
 | `KIWI_HANDOVER_IDLE_MS` | `600000` | A session that hasn't used the Kiwi for this long, with no viewer open, hands it to another session without asking. |
 | `KIWI_DETECT_BARS` | on | Find black bars around the target's picture and map the mouse inside them. Set to `0` if the target's own screen has black edges that get mistaken for bars. |
+| `KIWI_SETTINGS_FILE` | `~/.config/cytrence-kiwi/settings.json` | Where the switches in the viewer's **Kiwi** panel are saved. What you switch there wins over the variables above. |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary. |
 
 ## Manual testing CLI

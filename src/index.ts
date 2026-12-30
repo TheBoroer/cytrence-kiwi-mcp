@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { Kiwi } from "./kiwi.js";
 import { DEFAULT_PORT, serve } from "./serve.js";
 import { StdioSession } from "./session.js";
+import { Settings, settingsFile } from "./settings.js";
 import { VERSION, createKiwiServer } from "./tools.js";
 
 const USAGE = `cytrence-kiwi-mcp ${VERSION}
@@ -40,9 +41,7 @@ if (command !== undefined && command !== "serve") {
 }
 
 const config = loadConfig();
-// A person watching wants smoother video than an agent taking screenshots needs.
-if (command === "serve") config.streamFps ??= 20;
-const kiwi = new Kiwi(config);
+const kiwi = new Kiwi(config, new Settings(config, settingsFile()));
 const cleanups: Array<() => Promise<void>> = [];
 
 let shuttingDown = false;

@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { chordFromCodes, textToKeystrokes } from "./keys.js";
 import { type Kiwi, MAX_TEXT_LENGTH } from "./kiwi.js";
+import { SETTINGS, isSettingKey } from "./settings.js";
 import { type AgentHooks, VERSION, createKiwiServer } from "./tools.js";
 import type { Snapshot } from "./video.js";
 import { VIEWER_HTML } from "./viewer.js";
@@ -21,6 +22,7 @@ const INPUT_BODY_LIMIT = 256 * 1024;
 const MAX_EVENTS_PER_REQUEST = 500;
 const LOG_HISTORY = 100;
 const SSE_PING_MS = 25_000;
+const FPS_INTERVAL_MS = 2_000;
 const MJPEG_BOUNDARY = "kiwiframe";
 
 export interface ServeOptions {
@@ -113,6 +115,7 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
       autoResumeMs,
       resumeInMs: resumeAt === undefined ? null : Math.max(0, resumeAt - Date.now()),
       screen: kiwi.screenSize,
+      settings: kiwi.settings.list(),
     };
   }
 
@@ -232,6 +235,7 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
       }
       if (url.pathname === "/input") return handleInput(req, res);
       if (url.pathname === "/control") return handleControl(req, res);
+      if (url.pathname === "/settings") return handleSettings(req, res);
     }
 
     if (method === "GET" || method === "HEAD") {
@@ -249,6 +253,7 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
       if (url.pathname === "/stream.mjpg") return streamVideo(req, res);
       if (url.pathname === "/events") return streamEvents(res);
       if (url.pathname === "/owner") return sendJson(res, 200, ownerInfo());
+      if (url.pathname === "/device") return sendDevice(res);
     }
 
     throw new HttpError(404, "Not found");
@@ -299,6 +304,15 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
     }
     state.videoError = undefined;
     broadcastStatus();
+  }
+
+  /** What the viewer's Kiwi panel shows. */
+  async function sendDevice(res: ServerResponse): Promise<void> {
+    try {
+      sendJson(res, 200, await kiwi.deviceStatus());
+    } catch (err) {
+      throw new HttpError(502, (err as Error).message);
+    }
   }
 
   function streamEvents(res: ServerResponse): void {
@@ -392,6 +406,23 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
     sendJson(res, 200, statusPayload());
   }
 
+  /** Flips one switch. Only the viewer page may: these decide what the agent is allowed to do. */
+  async function handleSettings(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.headers.origin === undefined) throw new HttpError(403, "Settings are changed from the viewer page");
+    const body = parseJson(await readBody(req, INPUT_BODY_LIMIT)) as { key?: unknown; value?: unknown };
+    if (!isSettingKey(body.key) || typeof body.value !== "boolean") throw new HttpError(400, "Expected { key, value }");
+    try {
+      kiwi.settings.set(body.key, body.value);
+    } catch (err) {
+      throw new HttpError(500, (err as Error).message);
+    } finally {
+      broadcastStatus();
+    }
+    await kiwi.applySettings().catch((err: Error) => log(`video: ${err.message}`));
+    addLog("you", `${SETTINGS[body.key].label}: ${body.value ? "on" : "off"}`);
+    sendJson(res, 200, statusPayload());
+  }
+
   /**
    * Another stdio session is taking the Kiwi. Let go of the device first, answer, then
    * close so the viewer port (which doubles as the lock) frees up for the new owner.
@@ -475,6 +506,15 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
   }, SSE_PING_MS);
   ping.unref();
 
+  let counted = { frames: kiwi.video.viewerFrames, at: Date.now() };
+  const fpsMeter = setInterval(() => {
+    const now = { frames: kiwi.video.viewerFrames, at: Date.now() };
+    const fps = Math.round(((now.frames - counted.frames) * 1000) / (now.at - counted.at));
+    counted = now;
+    if (state.viewers > 0) for (const client of sseClients) sse(client, "fps", fps);
+  }, FPS_INTERVAL_MS);
+  fpsMeter.unref();
+
   addLog("system", options.handover ? "Agent session started" : "Server started");
 
   const address = server.address();
@@ -485,6 +525,7 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
   function close(): Promise<void> {
     closing ??= (async () => {
       clearInterval(ping);
+      clearInterval(fpsMeter);
       clearTimeout(resumeTimer);
       for (const client of sseClients) client.end();
       await mcp?.close().catch(() => undefined);
