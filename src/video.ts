@@ -1,4 +1,4 @@
-import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessByStdio, execFile, spawn } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { promisify } from "node:util";
@@ -69,6 +69,8 @@ export class VideoCapture {
   private restartTimer: NodeJS.Timeout | undefined;
   private idleTimer: NodeJS.Timeout | undefined;
   private stderrTail: string[] = [];
+  /** Counts `stop()` calls, so a restart in progress knows it was cancelled. */
+  private stops = 0;
   private resolvedDevice: string | undefined;
   /** The target's picture inside the frame; undefined until the first successful check. */
   private area: FrameArea | undefined;
@@ -106,21 +108,46 @@ export class VideoCapture {
     return this.area ?? FULL_FRAME;
   }
 
-  /** Returns a frame captured after this call started. */
+  /**
+   * Returns a frame captured after this call started. Right after the Kiwi is plugged in,
+   * ffmpeg can open the device and never get a frame, so a failed first try gets a second
+   * one with a fresh ffmpeg.
+   */
   async snapshot(timeoutMs = 10_000): Promise<Snapshot> {
-    const snap = await this.captureFrame(timeoutMs);
+    const snap = await this.captureWithRetry(timeoutMs);
     // Coordinates in this frame should map with bars that match it, so let a pending check finish.
     this.maybeCheckArea(snap);
     await this.areaCheck;
     return snap;
   }
 
-  private async captureFrame(timeoutMs: number): Promise<Snapshot> {
+  private async captureWithRetry(timeoutMs: number): Promise<Snapshot> {
+    const stops = this.stops;
+    let tried: ChildProcess | undefined;
+    try {
+      return await this.captureFrame(timeoutMs / 2, (proc) => {
+        tried = proc;
+      });
+    } catch (err) {
+      const message = (err as Error).message;
+      // Nothing to gain from trying again: ffmpeg is missing, or the caller stopped the video.
+      if (/ENOENT|ffmpeg not found/.test(message) || this.stops !== stops) throw err;
+      this.log(`no frame on the first try, trying again (${message.split("\n")[0]})`);
+      this.resolvedDevice = undefined;
+      // Another caller may have replaced the stuck ffmpeg already.
+      if (this.proc && this.proc === tried) await this.restartStream();
+      // The full wait this time, so a Kiwi or computer that is just slow to start still works.
+      return this.captureFrame(timeoutMs);
+    }
+  }
+
+  private async captureFrame(timeoutMs: number, onStream?: (proc: ChildProcess | undefined) => void): Promise<Snapshot> {
     const requestedAt = Date.now();
     // A one-shot ffmpeg would fight a running stream for the device, so only use it when nothing is streaming.
     if (this.opts.idleStopMs <= 0 && !this.proc && this.subscribers.size === 0) return this.oneShot(timeoutMs);
 
     await this.ensureStream();
+    onStream?.(this.proc);
     this.touchIdleTimer();
     return new Promise<Snapshot>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -165,6 +192,7 @@ export class VideoCapture {
   }
 
   stop(): void {
+    this.stops++;
     clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
     clearTimeout(this.restartTimer);
@@ -193,6 +221,21 @@ export class VideoCapture {
   private ensureStream(): Promise<void> {
     if (this.proc) return Promise.resolve();
     this.starting ??= this.startStream().finally(() => {
+      this.starting = undefined;
+    });
+    return this.starting;
+  }
+
+  /** Replaces the running ffmpeg. Waits for the old one to let go of the device first. */
+  private restartStream(): Promise<void> {
+    this.starting ??= (async () => {
+      const stops = this.stops;
+      const old = this.proc;
+      this.proc = undefined;
+      if (old) await terminate(old);
+      if (this.stops !== stops) throw new Error("Video was stopped");
+      await this.startStream();
+    })().finally(() => {
       this.starting = undefined;
     });
     return this.starting;
@@ -237,7 +280,8 @@ export class VideoCapture {
     proc.stderr.on("data", (chunk: Buffer) => this.pushStderr(chunk));
     proc.on("error", (err) => this.failStream(new Error(`Could not start ffmpeg: ${err.message}`), proc));
     proc.on("exit", (code, signal) => {
-      if (signal === "SIGTERM" && this.proc !== proc) return;
+      // Stopped or replaced on purpose: whoever is waiting gets a frame from the next one.
+      if (this.proc !== proc) return;
       this.failStream(new Error(`ffmpeg exited (code ${code}, signal ${signal}). ${this.ffmpegHint()}`), proc);
     });
   }
@@ -366,8 +410,12 @@ export class VideoCapture {
       if (!size) throw new Error("ffmpeg returned no JPEG data");
       return { jpeg: stdout, ...size, capturedAt: Date.now() };
     } catch (err) {
-      const stderr = (err as { stderr?: Buffer }).stderr?.toString().trim().split("\n").slice(-5).join("\n");
-      throw new Error(`Screenshot failed: ${(err as Error).message}${stderr ? `\n${stderr}` : ""}`);
+      const e = err as Error & { stderr?: Buffer; killed?: boolean };
+      this.stderrTail = [];
+      if (e.stderr) this.pushStderr(e.stderr);
+      // execFile's own message for a timeout is just "Command failed" and the command line.
+      const reason = e.killed ? `no video frame within ${timeoutMs} ms.` : e.message;
+      throw new Error(`Screenshot failed: ${reason} ${this.ffmpegHint()}`.trim());
     }
   }
 
@@ -411,6 +459,21 @@ export class VideoCapture {
         : "";
     return `${tail ? `ffmpeg said: ${tail}.` : ""}${permission}`;
   }
+}
+
+/** Ends an ffmpeg process and waits until it is gone, killing it if it hangs. */
+async function terminate(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const kill = setTimeout(() => proc.kill("SIGKILL"), 1_000);
+    const giveUp = setTimeout(resolve, 2_000);
+    proc.once("exit", () => {
+      clearTimeout(kill);
+      clearTimeout(giveUp);
+      resolve();
+    });
+    proc.kill("SIGTERM");
+  });
 }
 
 /** Finds the Kiwi's capture device by name ("Cytrence Kiwi (<serial>)"). */
