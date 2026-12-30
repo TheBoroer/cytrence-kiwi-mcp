@@ -37,6 +37,14 @@ export const VIEWER_HTML = String.raw`<!doctype html>
   #stage:focus #screen { border-color: var(--accent); }
   #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--dim); pointer-events: none; white-space: pre-line; }
   #overlay[hidden] { display: none; }
+  #device { position: absolute; left: 20px; bottom: 20px; width: 280px; max-height: calc(100% - 40px); overflow-y: auto; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  #device[hidden] { display: none; }
+  #device dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
+  #device dt { color: var(--dim); }
+  #device dd { margin: 0; overflow-wrap: anywhere; }
+  #device h2 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--dim); }
+  #device label { color: var(--text); padding: 2px 0; }
+  #deviceToggle[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
   aside { width: 280px; flex-shrink: 0; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
   aside[hidden] { display: none; }
   aside h2 { margin: 0; padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; border-bottom: 1px solid var(--line); }
@@ -98,6 +106,7 @@ export const VIEWER_HTML = String.raw`<!doctype html>
   </form>
   <button id="paste" type="button" title="Type the text on your clipboard into the target">Paste</button>
   <button id="release" type="button" title="Release every key and mouse button">Release all</button>
+  <button id="deviceToggle" type="button" aria-controls="device" aria-expanded="false" title="Show the Kiwi's status and settings">Kiwi</button>
   <span id="msg"></span>
   <button id="panelToggle" type="button" aria-controls="panel" aria-expanded="false" aria-label="Activity" title="Show activity"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M10 2.75v10.5"/></svg></button>
 </header>
@@ -105,6 +114,14 @@ export const VIEWER_HTML = String.raw`<!doctype html>
   <div id="stage" tabindex="0">
     <img id="screen" alt="" draggable="false">
     <div id="overlay">Connecting to video...</div>
+    <div id="device" role="group" aria-label="Kiwi status" hidden>
+      <dl id="deviceInfo"></dl>
+      <div id="networkControls" hidden>
+        <label title="Connects the two computers through the Kiwi+ Net"><input id="networkOn" type="checkbox"> Network link</label>
+      </div>
+      <h2>Settings</h2>
+      <div id="settings"></div>
+    </div>
   </div>
   <aside id="panel" hidden>
     <h2>Activity</h2>
@@ -258,6 +275,83 @@ export const VIEWER_HTML = String.raw`<!doctype html>
     }).catch(function () {}).then(function () { btn.disabled = false; });
   });
 
+  // ---- Kiwi panel -------------------------------------------------------------
+  // Only asks while it's open: every request keeps the serial port away from the Cytrence app.
+  var device = null, deviceTimer = 0;
+  function deviceRows(d) {
+    var rows = [["Model", d.model], ["Firmware", (d.firmware || "").split(" ")[0]]];
+    if (d.temperatureC !== undefined) rows.push(["Temperature", d.temperatureC + " \u00b0C"]);
+    if (d.network) {
+      rows.push(["Network link", d.network.on === undefined ? "Unknown" : d.network.on ? "On" : "Off"]);
+      if (d.network.hostInterface) rows.push(["This computer", d.network.hostInterface + " " + d.network.hostAddresses.join(", ")]);
+      if (d.network.targetMac) rows.push(["Target's MAC", d.network.targetMac]);
+    }
+    return rows;
+  }
+  function renderDevice(d) {
+    device = d;
+    renderNetwork(d);
+    var list = $("deviceInfo");
+    list.textContent = "";
+    deviceRows(d).forEach(function (row) {
+      ["dt", "dd"].forEach(function (tag, i) {
+        var el = document.createElement(tag);
+        el.textContent = row[i] || "";
+        list.appendChild(el);
+      });
+    });
+  }
+  function refreshDevice() {
+    clearTimeout(deviceTimer);
+    return fetch("/device").then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.error); renderDevice(d); });
+    }).catch(function (err) { showMsg(err.message || "No answer from the Kiwi", true); }).then(function () {
+      if (!$("device").hidden) deviceTimer = setTimeout(refreshDevice, 10000);
+    });
+  }
+  $("deviceToggle").addEventListener("click", function () {
+    var open = $("device").hidden;
+    $("device").hidden = !open;
+    $("deviceToggle").setAttribute("aria-expanded", String(open));
+    if (open) refreshDevice(); else clearTimeout(deviceTimer);
+  });
+  // The stage forwards keys to the target; keys pressed in the panel belong to the panel.
+  ["keydown", "keyup"].forEach(function (type) {
+    $("device").addEventListener(type, function (e) { e.stopPropagation(); });
+  });
+
+  // ---- network link -------------------------------------------------------------
+  function renderNetwork(d) {
+    $("networkControls").hidden = !d.features.network;
+    $("networkOn").checked = !!(d.network && d.network.on);
+  }
+  $("networkOn").addEventListener("change", function (e) {
+    e.target.disabled = true;
+    post("/device/network", { on: e.target.checked }).catch(function () {}).then(refreshDevice).then(function () { e.target.disabled = false; });
+  });
+
+  // ---- settings -----------------------------------------------------------------
+  function renderSettings(list) {
+    var box = $("settings");
+    list.forEach(function (s) {
+      var input = box.querySelector('input[data-key="' + s.key + '"]');
+      if (!input) {
+        var label = document.createElement("label");
+        input = document.createElement("input");
+        input.type = "checkbox";
+        input.dataset.key = s.key;
+        label.title = s.help;
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(s.label));
+        box.appendChild(label);
+      }
+      input.checked = s.value;
+    });
+  }
+  $("settings").addEventListener("change", function (e) {
+    post("/settings", { key: e.target.dataset.key, value: e.target.checked }).catch(function () { renderSettings(status.settings); });
+  });
+
   // ---- activity panel ---------------------------------------------------------
   var panel = $("panel"), panelToggle = $("panelToggle");
   function setPanel(open) {
@@ -288,6 +382,7 @@ export const VIEWER_HTML = String.raw`<!doctype html>
     renderAgentPill();
     $("pause").textContent = s.paused ? "Resume agent" : "Pause agent";
     $("auto").checked = !!s.autoPause;
+    renderSettings(s.settings);
     $("autoLabel").title = "Pause the agent as soon as you click, scroll, or type in the viewer." +
       (s.autoResumeMs > 0 ? " It gets control back after " + Math.round(s.autoResumeMs / 1000) + " s without input from you." : "");
     if (!videoUp && s.videoError) { overlay.hidden = false; overlay.textContent = "Video unavailable:\n" + s.videoError + "\n\nRetrying..."; }

@@ -318,11 +318,28 @@ export function createKiwiServer(kiwi: Kiwi, hooks?: AgentHooks): McpServer {
   );
 
   server.registerTool(
+    "network_link",
+    {
+      title: "Switch the network link",
+      description:
+        "Connect or disconnect the Kiwi+ Net's wired network between this computer and the target. Only on a Kiwi+ Net, and only once the user has allowed it in the live viewer. `device_info` shows whether it is on, this computer's adapter, and the target adapter's MAC address. Switching it off drops every connection that uses it.",
+      inputSchema: z.object({ on: z.boolean() }),
+      annotations: { ...inputAnnotations, idempotentHint: true },
+    },
+    async ({ on }) =>
+      act(async () => {
+        kiwi.settings.require("agentNetwork");
+        await kiwi.setNetworkLink(on);
+        return `Switched the network link ${on ? "on" : "off"}`;
+      }, false),
+  );
+
+  server.registerTool(
     "device_info",
     {
       title: "Kiwi device info",
       description:
-        "Report the live viewer link, the Kiwi's model and firmware, serial port, capture device, and recent device log lines. Useful for troubleshooting.",
+        "Report the live viewer link, the Kiwi's model, firmware, temperature, and extras (such as the Kiwi+ Net's network link), serial port, capture device, and recent device log lines. Useful for troubleshooting.",
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -330,17 +347,11 @@ export function createKiwiServer(kiwi: Kiwi, hooks?: AgentHooks): McpServer {
       guarded(async () => {
         try {
           // Some firmware never answers the info request; report everything else anyway.
-          const info = await kiwi.link.requestInfo().catch((err: Error) => err);
+          const status = await kiwi.deviceStatus().catch((err: Error) => err);
           const videoDevice = await kiwi.video.describeDevice().catch((err: Error) => `unavailable: ${err.message}`);
           const details = {
             viewer: hooks?.viewerInfo?.()?.url,
-            ...(info instanceof Error
-              ? { model: `unavailable: ${info.message}` }
-              : {
-                  model: info.model,
-                  firmware: info.firmwareVersion ? `${info.firmwareVersion} (${info.firmwareBuild})` : info.firmwareBuilds.join(", "),
-                  bootloader: info.bootVersion ? `${info.bootVersion} (${info.bootBuild})` : undefined,
-                }),
+            ...(status instanceof Error ? { model: `unavailable: ${status.message}` } : status),
             serialPort: kiwi.link.path,
             videoDevice,
             screenshotSize: kiwi.screenSize,
