@@ -10,12 +10,13 @@ import {
   parseLogMessage,
 } from "./protocol.js";
 
-/** The Kiwi exposes a WCH CH340 USB-serial bridge on its internal hub. */
+/** The Kiwi has a WCH USB-serial bridge on its internal hub. Which one depends on the model. */
 export const KIWI_SERIAL_VID = "1a86";
-export const KIWI_SERIAL_PID = "7523";
+/** CH340 on the Kiwi v1.1, CH343 on the Kiwi+ v2. */
+export const KIWI_SERIAL_PIDS: readonly string[] = ["7523", "55d3"];
 
 export interface LinkOptions {
-  /** Serial device path. Auto-detected (CH340, VID 1a86 PID 7523) when omitted. */
+  /** Serial device path. Auto-detected (see `pickKiwiPort`) when omitted. */
   path?: string;
   /** The official app uses 2,000,000 baud with RTS/CTS flow control. */
   baudRate?: number;
@@ -40,21 +41,40 @@ interface Waiter {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export interface SerialPortInfo {
+  path: string;
+  manufacturer?: string;
+  vendorId?: string;
+  productId?: string;
+}
+
+/**
+ * Picks the Kiwi's port. Both bridge chips are common in other gadgets, so a port that
+ * names Cytrence as its maker (the Kiwi+ v2 does) wins over one that only has the right IDs.
+ */
+export function pickKiwiPort<T extends SerialPortInfo>(ports: readonly T[]): T | undefined {
+  const matches = ports.filter(
+    (p) =>
+      p.vendorId?.toLowerCase() === KIWI_SERIAL_VID && KIWI_SERIAL_PIDS.includes(p.productId?.toLowerCase() ?? ""),
+  );
+  const rank = (p: T) =>
+    /cytrence/i.test(p.manufacturer ?? "") ? -1 : KIWI_SERIAL_PIDS.indexOf(p.productId!.toLowerCase());
+  return matches.sort((a, b) => rank(a) - rank(b))[0];
+}
+
 export async function findKiwiSerialPort(): Promise<string> {
   const ports = await SerialPort.list();
-  const matches = ports.filter(
-    (p) => p.vendorId?.toLowerCase() === KIWI_SERIAL_VID && p.productId?.toLowerCase() === KIWI_SERIAL_PID,
-  );
-  if (matches.length === 0) {
+  const match = pickKiwiPort(ports);
+  if (!match) {
     const seen = ports.map((p) => p.path).join(", ") || "none";
     throw new Error(
-      `No Cytrence Kiwi serial port found (looking for a CH340, USB ${KIWI_SERIAL_VID}:${KIWI_SERIAL_PID}). ` +
+      `No Cytrence Kiwi serial port found (looking for USB ${KIWI_SERIAL_PIDS.map((pid) => `${KIWI_SERIAL_VID}:${pid}`).join(" or ")}). ` +
         `Is the Kiwi's host USB-C cable plugged into this computer? Serial ports seen: ${seen}. ` +
         `Set KIWI_SERIAL_PORT to override.`,
     );
   }
   // macOS lists /dev/tty.*; the callout device /dev/cu.* does not wait for carrier detect.
-  return matches[0]!.path.replace(/^\/dev\/tty\./, "/dev/cu.");
+  return match.path.replace(/^\/dev\/tty\./, "/dev/cu.");
 }
 
 /**

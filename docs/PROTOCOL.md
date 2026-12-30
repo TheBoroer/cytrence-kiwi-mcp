@@ -41,6 +41,9 @@ On the host, the Kiwi shows up as a USB hub with two devices behind it:
 
 **`USB Serial`, a WCH CH340** (VID `0x1a86`, PID `0x7523`)
 
+On the Kiwi+ v2 (seen with firmware 2.8) this is `Kiwi Serial`, manufacturer `Cytrence`, PID `0x55d3` (a WCH CH343).
+macOS names its port `/dev/cu.usbmodem*` instead of `/dev/cu.usbserial-*`. The protocol is the same.
+
 | What it is | Used here for |
 | --- | --- |
 | Control channel to the Kiwi's MCU | Keyboard and mouse injection, device info |

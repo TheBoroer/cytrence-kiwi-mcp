@@ -26,7 +26,7 @@ firmware; see [docs/PROTOCOL.md](docs/PROTOCOL.md) for the full write-up.
 - The official Cytrence Kiwi app **closed** while the server is talking to the device, since both need the same serial port. The server lets go of the port after 30 s of inactivity, so you can switch back and forth.
 - On macOS, Camera permission for whatever launches the server (Terminal, iTerm, Claude Desktop...): System Settings > Privacy & Security > Camera.
 
-Tested on macOS (Apple silicon) with a Kiwi v1.1/B on firmware 2.10, driving a macOS target. The Linux
+Tested on macOS (Apple silicon) with a Kiwi v1.1/B on firmware 2.10, driving a macOS target. A Kiwi+ v2 on firmware 2.8 is also detected and answers over the same protocol. The Linux
 (v4l2) and Windows (dshow) capture paths are implemented but untested.
 
 ## Setup
@@ -161,7 +161,7 @@ All settings are optional environment variables.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `KIWI_SERIAL_PORT` | auto | Serial device. Auto-detects the Kiwi's CH340 (USB `1a86:7523`). |
+| `KIWI_SERIAL_PORT` | auto | Serial device. Auto-detects the Kiwi's USB-serial chip (`1a86:7523` on the Kiwi v1.1, `1a86:55d3` on the Kiwi+ v2). |
 | `KIWI_BAUD` | `2000000` | Serial baud rate. |
 | `KIWI_SERIAL_IDLE_MS` | `30000` | Release the serial port after this much idle time. `0` keeps it open. |
 | `KIWI_VIDEO_DEVICE` | auto | Capture device name (macOS/Windows) or `/dev/videoN` (Linux). |
