@@ -8,8 +8,10 @@ import {
 } from "@modelcontextprotocol/server";
 import { chordFromCodes, textToKeystrokes } from "./keys.js";
 import { type Kiwi, MAX_TEXT_LENGTH } from "./kiwi.js";
+import { SETTINGS, isSettingKey } from "./settings.js";
 import { type AgentHooks, VERSION, createKiwiServer } from "./tools.js";
 import type { Snapshot } from "./video.js";
+import { type Resolution, RESOLUTIONS } from "./video-control.js";
 import { VIEWER_HTML } from "./viewer.js";
 
 /** Default viewer port, for `serve` and for stdio sessions. Override with --port or KIWI_PORT. */
@@ -113,6 +115,7 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
       autoResumeMs,
       resumeInMs: resumeAt === undefined ? null : Math.max(0, resumeAt - Date.now()),
       screen: kiwi.screenSize,
+      settings: kiwi.settings.list(),
     };
   }
 
@@ -232,6 +235,8 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
       }
       if (url.pathname === "/input") return handleInput(req, res);
       if (url.pathname === "/control") return handleControl(req, res);
+      if (url.pathname === "/settings") return handleSettings(req, res);
+      if (url.pathname === "/device/video") return handleVideo(req, res);
     }
 
     if (method === "GET" || method === "HEAD") {
@@ -249,6 +254,7 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
       if (url.pathname === "/stream.mjpg") return streamVideo(req, res);
       if (url.pathname === "/events") return streamEvents(res);
       if (url.pathname === "/owner") return sendJson(res, 200, ownerInfo());
+      if (url.pathname === "/device") return sendDevice(res);
     }
 
     throw new HttpError(404, "Not found");
@@ -299,6 +305,39 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
     }
     state.videoError = undefined;
     broadcastStatus();
+  }
+
+  /** What the viewer's Kiwi panel shows. */
+  async function sendDevice(res: ServerResponse): Promise<void> {
+    try {
+      sendJson(res, 200, await kiwi.deviceStatus());
+    } catch (err) {
+      throw new HttpError(502, (err as Error).message);
+    }
+  }
+
+  async function handleVideo(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = parseJson(await readBody(req, INPUT_BODY_LIMIT)) as Record<string, unknown>;
+    const { resolution, sharpness } = body;
+    if (resolution !== undefined && !(typeof resolution === "string" && Object.hasOwn(RESOLUTIONS, resolution))) {
+      throw new HttpError(400, "Unknown resolution");
+    }
+    if (sharpness !== undefined && typeof sharpness !== "boolean") throw new HttpError(400, "sharpness is true or false");
+    const level = (name: string) => (body[name] === undefined ? undefined : int(body[name]));
+    const change = {
+      resolution: resolution as Resolution | undefined,
+      sharpness,
+      brightness: level("brightness"),
+      contrast: level("contrast"),
+      saturation: level("saturation"),
+      hue: level("hue"),
+    };
+    try {
+      addLog("you", `Changed ${(await kiwi.changeVideo(change)).join(", ")}`);
+    } catch (err) {
+      throw new HttpError(502, (err as Error).message);
+    }
+    sendJson(res, 200, { ok: true });
   }
 
   function streamEvents(res: ServerResponse): void {
@@ -389,6 +428,22 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
     if (typeof body.paused === "boolean") {
       setPaused(body.paused, "you", body.paused ? "You paused the agent" : "You resumed the agent");
     }
+    sendJson(res, 200, statusPayload());
+  }
+
+  /** Flips one switch. Only the viewer page may: these decide what the agent is allowed to do. */
+  async function handleSettings(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.headers.origin === undefined) throw new HttpError(403, "Settings are changed from the viewer page");
+    const body = parseJson(await readBody(req, INPUT_BODY_LIMIT)) as { key?: unknown; value?: unknown };
+    if (!isSettingKey(body.key) || typeof body.value !== "boolean") throw new HttpError(400, "Expected { key, value }");
+    try {
+      kiwi.settings.set(body.key, body.value);
+    } catch (err) {
+      throw new HttpError(500, (err as Error).message);
+    } finally {
+      broadcastStatus();
+    }
+    addLog("you", `${SETTINGS[body.key].label}: ${body.value ? "on" : "off"}`);
     sendJson(res, 200, statusPayload());
   }
 

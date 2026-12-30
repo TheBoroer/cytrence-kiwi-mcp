@@ -273,3 +273,9 @@ test("taking over in the viewer hands control back after you go idle", async () 
     await quick.close();
   }
 });
+
+test("the Kiwi panel says why it has nothing to show", async () => {
+  const res = await fetch(`${running.url}/device`);
+  assert.equal(res.status, 502);
+  assert.match(((await res.json()) as { error: string }).error, /does-not-exist/);
+});

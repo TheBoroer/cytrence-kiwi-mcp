@@ -4,6 +4,7 @@ import * as z from "zod";
 import { type Kiwi, MAX_TEXT_LENGTH } from "./kiwi.js";
 import type { Snapshot } from "./video.js";
 import { openInBrowser } from "./browser.js";
+import { RESOLUTION_NAMES } from "./video-control.js";
 
 // package.json is the single source of truth for the version. It sits one
 // level above both src/tools.ts (tsx) and dist/tools.js (built).
@@ -317,12 +318,36 @@ export function createKiwiServer(kiwi: Kiwi, hooks?: AgentHooks): McpServer {
       }, false),
   );
 
+  const level = z.number().int().min(0).max(100).optional().describe("0 to 100, normally 50");
+  server.registerTool(
+    "video_settings",
+    {
+      title: "Change video settings",
+      description:
+        "Change the resolution the Kiwi offers the target, its sharpness filter, or the picture. Only once the user has allowed it in the live viewer. Give only what should change. After a resolution change the picture drops out for a few seconds and the target may rearrange its windows, so take a fresh screenshot. The picture controls don't exist on the Standard Kiwi.",
+      inputSchema: z.object({
+        resolution: z.enum(RESOLUTION_NAMES).optional(),
+        sharpness: z.boolean().optional(),
+        brightness: level,
+        contrast: level,
+        saturation: level,
+        hue: level,
+      }),
+      annotations: { ...inputAnnotations, idempotentHint: true },
+    },
+    async (change) =>
+      act(async () => {
+        kiwi.settings.require("agentVideo");
+        return `Changed ${(await kiwi.changeVideo(change)).join(", ")}`;
+      }, false),
+  );
+
   server.registerTool(
     "device_info",
     {
       title: "Kiwi device info",
       description:
-        "Report the live viewer link, the Kiwi's model and firmware, serial port, capture device, and recent device log lines. Useful for troubleshooting.",
+        "Report the live viewer link, the Kiwi's model, firmware, temperature, and extras (such as the Kiwi+ Net's network link), serial port, capture device, and recent device log lines. Useful for troubleshooting.",
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -330,17 +355,11 @@ export function createKiwiServer(kiwi: Kiwi, hooks?: AgentHooks): McpServer {
       guarded(async () => {
         try {
           // Some firmware never answers the info request; report everything else anyway.
-          const info = await kiwi.link.requestInfo().catch((err: Error) => err);
+          const status = await kiwi.deviceStatus().catch((err: Error) => err);
           const videoDevice = await kiwi.video.describeDevice().catch((err: Error) => `unavailable: ${err.message}`);
           const details = {
             viewer: hooks?.viewerInfo?.()?.url,
-            ...(info instanceof Error
-              ? { model: `unavailable: ${info.message}` }
-              : {
-                  model: info.model,
-                  firmware: info.firmwareVersion ? `${info.firmwareVersion} (${info.firmwareBuild})` : info.firmwareBuilds.join(", "),
-                  bootloader: info.bootVersion ? `${info.bootVersion} (${info.bootBuild})` : undefined,
-                }),
+            ...(status instanceof Error ? { model: `unavailable: ${status.message}` } : status),
             serialPort: kiwi.link.path,
             videoDevice,
             screenshotSize: kiwi.screenSize,

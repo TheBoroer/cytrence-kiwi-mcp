@@ -37,7 +37,7 @@ On the host, the Kiwi shows up as a USB hub with two devices behind it:
 | --- | --- | --- |
 | UVC camera, listed as `Cytrence Kiwi (<serial>)` | HDMI capture, up to 1920x1080 | Screenshots |
 | UAC audio | HDMI audio | Not used |
-| Vendor HID | Video-chip control via feature reports | Not used |
+| Vendor HID | Video-chip control via feature reports | Video signal and settings, see "Video settings" |
 
 **`USB Serial`, a WCH CH340** (VID `0x1a86`, PID `0x7523`)
 
@@ -116,6 +116,7 @@ Type `0x190` (keyboard), body = HID boot keyboard report with Left GUI (`0x08`) 
 | `0x0078` (120) | KiwiConfig | 20 bytes | Overwrites the device config **and saves it to flash**. Not used here (see below). |
 | `0x0096` (150) | TargetConfig | `[deviceType, enable]` | Turns target-side USB functions on or off (`0` = USB HID, `1` = mass storage). Not used here. |
 | `0x00C8` (200) | Info request | `01 00` | Answered with a `0x12C` log line and a `0x64` KiwiInfo frame. |
+| `0x00C8` (200) | State request | `02 00` | Answered with a `0x65` KiwiState frame (seen on a Kiwi+ v2). The app sends it after it gets the KiwiInfo. |
 | `0x0190` (400) | Keyboard | 8 bytes | Standard HID boot keyboard report: `modifiers, 0, key1..key6`. |
 | `0x019A` (410) | Relative mouse | 5 bytes | `u8 buttons, i8 dx, i8 dy, i8 wheel, i8 pan` |
 | `0x019B` (411) | Absolute mouse | 7 bytes | `u8 buttons, u16 x, u16 y, i8 wheel, i8 pan`; x and y are 0..32767 across the whole screen |
@@ -140,21 +141,36 @@ screenshot says, with no pointer acceleration involved.
 | --- | --- | --- |
 | `0x0064` (100) | KiwiInfo | 132 bytes, layout below |
 | `0x012C` (300) | Log message | `u16 level`, then a NUL-terminated string |
-| ? | KiwiState | Periodic status (temperature, IO state, "shared usb/sd"). The app logs it as `KiwiState: states %08X, temperature %hhuC, ...`. It never arrived without the app's handshake, so its type is unknown. |
+| `0x0065` (101) | KiwiState | 12 bytes, layout below. Sent in reply to a state request |
 
 KiwiInfo layout (firmware 2.10):
 
 ```
 0x00  01 00 04 00 ...          header fields, not decoded
 0x0C  "Kiwi (v1.1/B)\0"        model
+0x30  6 bytes + 6 bytes         MAC addresses of the host's and the target's adapter (Kiwi+ Net)
 0x4C  u16 2, u16 8             bootloader version 2.8
 0x50  "2026.03.02T23:06:34Z\0" bootloader build
 0x65  u16 2, u16 10            firmware version 2.10
 0x69  "2026.07.17T17:56:20Z\0" firmware build
-0x7E  01 00 ...                sku 1, gpios, features
+0x7E  u8 1                     sku: 1 Standard, 2 Kiwi+
+0x7F  u32 0                    features: bit 2 shared USB, bit 3 shared storage, bit 4 network
+0x83  u8 0                     number of side pins
 ```
 
 The app logs the same fields as `sku 1, firmware 2.10, 2026.07.17T17:56:20Z  boot 2.8, 2026.03.02T23:06:34Z  gpios 0 features 0x0`.
+
+The features and pins were matched against the app's code and a Kiwi+ Net v2, which reports sku 2, features `0x10`, 3 pins.
+
+KiwiState layout (firmware 2.8):
+
+```
+0x00  8 bytes   states, not decoded
+0x08  u8        side pins, 2 bits each from pin 0: level, then whether the pin is set up
+0x09  u8        temperature in C
+0x0A  u8        shared USB or storage: 0 disconnected, 1 host, 2 target
+0x0B  u8        network link: 0 off, 1 on
+```
 
 ## Device behavior
 
@@ -227,6 +243,21 @@ ffmpeg -f avfoundation -video_size 1920x1080 -framerate 30 -pixel_format nv12 \
 Opening the device costs about 1.3 s, so the server keeps one ffmpeg process streaming MJPEG at 10 fps
 while it's in use. A warm screenshot then takes about 100 ms. The stream stops after `KIWI_VIDEO_IDLE_MS`
 of inactivity.
+
+## Video settings
+
+The vendor HID interface takes 9-byte feature reports with report ID 0. Send one, then read one back: byte 1
+repeats the command and byte 2 is 0 on success.
+
+| Report | Purpose |
+| --- | --- |
+| `00 0b 01` | Video signal. The reply has three flags in byte 3, the resolution id in byte 4 (likely), then width and height as big-endian u16 |
+| `00 0a 04 id` | Resolution offered to the target (EDID). Ids are in `src/video-control.ts`, plus 1 for 4096x2160, which is shrunk to 1080p like everything else |
+| `00 0a 07 on` | Sharpness filter |
+| `00 0a 08 b c s h` | Brightness, contrast, saturation, and hue, 0 to 100, default 50 |
+
+Reading the signal was checked on a Kiwi+ v2. The settings come from the official app's code and haven't been tried
+on hardware. Whether they survive a power cycle isn't known.
 
 ## Gotchas we hit
 
