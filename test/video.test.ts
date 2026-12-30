@@ -37,6 +37,25 @@ test("findActiveArea gives up on dark frames instead of guessing", () => {
   assert.equal(findActiveArea(frame(600, 300, 700, 400), W, H), undefined);
 });
 
+test("findActiveArea finds the picture between letterbox bars", () => {
+  const area = findActiveArea(frame(0, 85, W - 1, H - 86), W, H);
+  assert.ok(area);
+  close(area.x, 0);
+  close(area.width, 1);
+  close(area.y, 85 / H);
+  close(area.height, (H - 170) / H);
+});
+
+test("findActiveArea doesn't mistake content on a dark screen for a picture between bars", () => {
+  // Matches a real capture: a TV-style error page, black but for text and a button.
+  assert.equal(findActiveArea(frame(247, 44, 1032, 549), W, H), undefined);
+  // Centred content still leaves dark edges on all four sides.
+  assert.equal(findActiveArea(frame(247, 100, 1032, 619), W, H), undefined);
+  // Dark on one side only, or unevenly: a sidebar or a dark page, not bars.
+  assert.equal(findActiveArea(frame(300, 0, W - 1, H - 1), W, H), undefined);
+  assert.equal(findActiveArea(frame(0, 40, W - 1, H - 200), W, H), undefined);
+});
+
 test("mouse coordinates map inside the picture, not the whole frame", () => {
   process.env.KIWI_SERIAL_PORT = "/dev/does-not-exist";
   const kiwi = new Kiwi(loadConfig());

@@ -54,6 +54,8 @@ const SHRINK_CONFIRMATIONS = 3;
 const AREA_EPSILON = 0.004;
 /** Luma above this is picture. Bars are pure black and stay under about 10 after JPEG. */
 const BAR_LUMA = 24;
+/** Opposite bars may differ by this much (fraction of the frame) and still count as equal. */
+const BAR_TOLERANCE = 0.01;
 
 /**
  * Grabs frames from the Kiwi's UVC capture interface through ffmpeg. A background
@@ -475,7 +477,9 @@ export function jpegSize(jpeg: Buffer): { width: number; height: number } | unde
 /**
  * Finds the target's picture inside a frame by trimming black bars (letterbox or
  * pillarbox) from each edge. `gray` is 8-bit luma, row-major, `width * height` bytes.
- * Returns undefined when the frame is too dark to tell (screen off, black wallpaper).
+ * Returns undefined when the frame is too dark to tell (screen off, black wallpaper), or
+ * when the dark edges can't be bars: the Kiwi centres the picture and scales it to fill the
+ * frame one way, so real bars are equal and sit on one pair of opposite sides.
  */
 export function findActiveArea(gray: Uint8Array, width: number, height: number): FrameArea | undefined {
   // A row or column is picture once a few pixels in it are clearly brighter than a bar.
@@ -511,6 +515,12 @@ export function findActiveArea(gray: Uint8Array, width: number, height: number):
   const right = cols[1] >= width - 1 - snapX ? width - 1 : cols[1];
   const top = rows[0] <= snapY ? 0 : rows[0];
   const bottom = rows[1] >= height - 1 - snapY ? height - 1 : rows[1];
+  const bars = { left, right: width - 1 - right, top, bottom: height - 1 - bottom };
+  const sideBars = bars.left > 0 || bars.right > 0;
+  const endBars = bars.top > 0 || bars.bottom > 0;
+  if (sideBars && endBars) return undefined;
+  if (Math.abs(bars.left - bars.right) > width * BAR_TOLERANCE) return undefined;
+  if (Math.abs(bars.top - bars.bottom) > height * BAR_TOLERANCE) return undefined;
   return {
     x: left / width,
     y: top / height,

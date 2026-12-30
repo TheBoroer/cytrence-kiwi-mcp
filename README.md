@@ -127,7 +127,7 @@ The Activity panel (the icon at the top right) lists every agent action as it ha
 hidden to give the screen more room, and the viewer remembers whether you left it open.
 
 If the target's screen isn't 16:9 (most Macs are 16:10), the Kiwi sends its picture centred
-between black bars. The server finds those bars and maps clicks to the picture inside them, so
+between black bars. The server finds those bars (equal ones, on two opposite sides, so a mostly black screen isn't mistaken for them) and maps clicks to the picture inside them, so
 the cursor lands where you or the agent pointed. Clicks on a bar go to the nearest edge of the
 screen.
 
