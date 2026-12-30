@@ -1,6 +1,7 @@
+import { access } from "node:fs/promises";
 import type { KiwiConfig } from "./config.js";
 import { type KeyChord, parseChord, textToKeystrokes } from "./keys.js";
-import { KiwiLink, sleep } from "./link.js";
+import { KiwiLink, findKiwiSerialPort, sleep } from "./link.js";
 import {
   ABS_MAX,
   MouseButton,
@@ -54,6 +55,13 @@ function fractionToAbs(fx: number, fy: number, area: Readonly<FrameArea>): { x: 
   return { x: scale(fx, area.x, area.width), y: scale(fy, area.y, area.height) };
 }
 
+/** Why the Kiwi's video is missing, going by whether its serial port is there. */
+export function missingVideoHint(serialConnected: boolean): string {
+  return serialConnected
+    ? "The Kiwi's control port is connected but its video isn't, which usually means the host cable is only running at USB 2 speed: video needs USB 3 (5 Gb/s). Use a USB 3 cable plugged straight into this computer, and try flipping the USB-C plug at the Kiwi end. Charging cables are often USB 2 only. If the cable is fine, check that the target is on and its HDMI is plugged into the Kiwi."
+    : "The Kiwi's control port wasn't found either, so it doesn't look connected. Check the cable between this computer and the Kiwi's host port, or set KIWI_VIDEO_DEVICE to override.";
+}
+
 /**
  * High-level control of the target computer: screenshots plus mouse and keyboard
  * gestures. Mouse coordinates are pixels in the screenshot's coordinate space.
@@ -75,6 +83,7 @@ export class Kiwi {
       idleStopMs: config.videoIdleMs,
       streamFps: config.streamFps,
       detectBars: config.detectBars,
+      missingDeviceHint: async () => missingVideoHint(await this.serialConnected()),
     });
     const [cw, ch] = config.captureSize.split("x").map(Number);
     const aspect = cw && ch ? ch / cw : 9 / 16;
@@ -315,6 +324,19 @@ export class Kiwi {
       await sleep(this.config.keyDelayMs);
       if (this.abs) await this.sendAbs(0, this.abs);
     });
+  }
+
+  /** Whether the Kiwi's serial port is there, without opening it. */
+  private async serialConnected(): Promise<boolean> {
+    if (this.link.isOpen) return true;
+    try {
+      const path = this.config.serialPort ?? (await findKiwiSerialPort());
+      // Windows COM ports aren't files, so only a detected one proves anything there.
+      if (process.platform !== "win32") await access(path);
+      return this.config.serialPort === undefined || process.platform !== "win32";
+    } catch {
+      return false;
+    }
   }
 
   // ---- helpers ---------------------------------------------------------------

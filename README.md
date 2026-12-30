@@ -222,6 +222,12 @@ Quit the Cytrence Kiwi app.
 
 The Kiwi's host-side USB-C cable isn't connected to this computer, or `KIWI_SERIAL_PORT` points somewhere else.
 
+**"No Kiwi capture device found", but the keyboard and mouse work**
+
+The Kiwi is most likely connected at USB 2 speed, and its video needs USB 3. Use a USB 3 cable (5 Gb/s or faster) plugged
+straight into the computer. If you already do, flip the USB-C plug at the Kiwi end.
+Also check that the target is on and its HDMI is plugged into the Kiwi.
+
 **Screenshots fail on macOS**
 
 Grant Camera permission to the app that launches the server, then restart that app.

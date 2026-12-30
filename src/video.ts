@@ -21,6 +21,8 @@ export interface VideoOptions {
   jpegQuality?: number;
   /** Look for black bars around the target's picture (see `findActiveArea`). Default true. */
   detectBars?: boolean;
+  /** Explains why no capture device was found, when the rest of the Kiwi can tell. */
+  missingDeviceHint?: () => Promise<string | undefined>;
   log?: (message: string) => void;
 }
 
@@ -75,7 +77,8 @@ export class VideoCapture {
   private shrinkCandidate: { area: FrameArea; seen: number } | undefined;
   private areaCheck: Promise<void> | undefined;
   private areaCheckedAt = 0;
-  private readonly opts: Required<Omit<VideoOptions, "device" | "log">> & Pick<VideoOptions, "device">;
+  private readonly opts: Required<Omit<VideoOptions, "device" | "missingDeviceHint" | "log">> &
+    Pick<VideoOptions, "device" | "missingDeviceHint">;
   private readonly log: (message: string) => void;
 
   constructor(options: VideoOptions = {}) {
@@ -89,6 +92,7 @@ export class VideoCapture {
       idleStopMs: options.idleStopMs ?? 60_000,
       jpegQuality: options.jpegQuality ?? 4,
       detectBars: options.detectBars ?? true,
+      missingDeviceHint: options.missingDeviceHint,
     };
     this.log = options.log ?? ((m) => console.error(`[kiwi-video] ${m}`));
   }
@@ -390,7 +394,13 @@ export class VideoCapture {
   private async resolveDevice(): Promise<string> {
     if (this.opts.device) return this.opts.device;
     if (this.resolvedDevice) return this.resolvedDevice;
-    this.resolvedDevice = await detectKiwiVideoDevice(this.opts.ffmpegPath);
+    try {
+      this.resolvedDevice = await detectKiwiVideoDevice(this.opts.ffmpegPath);
+    } catch (err) {
+      if (!(err instanceof NoCaptureDeviceError)) throw err;
+      const hint = await this.opts.missingDeviceHint?.().catch(() => undefined);
+      throw hint ? new NoCaptureDeviceError(`No Kiwi capture device found. ${hint}`) : err;
+    }
     this.log(`using capture device "${this.resolvedDevice}"`);
     return this.resolvedDevice;
   }
@@ -413,6 +423,9 @@ export class VideoCapture {
   }
 }
 
+/** The Kiwi's video isn't there, as opposed to ffmpeg failing. */
+export class NoCaptureDeviceError extends Error {}
+
 /** Finds the Kiwi's capture device by name ("Cytrence Kiwi (<serial>)"). */
 export async function detectKiwiVideoDevice(ffmpegPath = "ffmpeg"): Promise<string> {
   const pattern = /cytrence|kiwi/i;
@@ -423,7 +436,7 @@ export async function detectKiwiVideoDevice(ffmpegPath = "ffmpeg"): Promise<stri
       const name = await readFile(`/sys/class/video4linux/${entry}/name`, "utf8").catch(() => "");
       if (pattern.test(name)) return `/dev/${entry}`;
     }
-    throw new Error("No Kiwi capture device found under /sys/class/video4linux. Set KIWI_VIDEO_DEVICE.");
+    throw new NoCaptureDeviceError("No Kiwi capture device found under /sys/class/video4linux. Set KIWI_VIDEO_DEVICE.");
   }
 
   const listArgs =
@@ -452,7 +465,7 @@ export async function detectKiwiVideoDevice(ffmpegPath = "ffmpeg"): Promise<stri
       if (match && pattern.test(match[1]!)) return match[1]!;
     }
   }
-  throw new Error(
+  throw new NoCaptureDeviceError(
     "No Kiwi capture device found. Check that the Kiwi's host cable is connected and that the target is sending video. Set KIWI_VIDEO_DEVICE to override.",
   );
 }
