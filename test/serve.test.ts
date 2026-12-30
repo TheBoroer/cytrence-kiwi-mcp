@@ -41,6 +41,11 @@ test("serve picks a free port when asked for port 0", () => {
 });
 
 test("serve answers the viewer page and rejects foreign hosts", async () => {
+  const icon = await fetch(`${running.url}/favicon.svg`);
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get("content-type"), "image/svg+xml");
+  assert.match(await icon.text(), /^<svg [\s\S]*<\/svg>$/);
+
   const page = await fetch(`${running.url}/`);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Cytrence Kiwi/);

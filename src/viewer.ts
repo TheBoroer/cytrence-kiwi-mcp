@@ -9,13 +9,14 @@ export const VIEWER_HTML = String.raw`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cytrence Kiwi</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
   :root { color-scheme: dark; --bg: #101214; --panel: #181b1f; --line: #2a2f36; --text: #e6e8eb; --dim: #8b939e; --accent: #7bd88f; --warn: #ffb454; --err: #ff6b6b; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, sans-serif; }
   body { display: flex; flex-direction: column; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  header strong { font-size: 14px; }
+  header strong { display: flex; align-items: center; gap: 8px; font-size: 14px; }
   .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
   .pill.on { color: var(--accent); border-color: var(--accent); }
   .pill.paused { color: var(--warn); border-color: var(--warn); }
@@ -52,7 +53,7 @@ export const VIEWER_HTML = String.raw`<!doctype html>
 </head>
 <body>
 <header>
-  <strong>Cytrence Kiwi</strong>
+  <strong><img src="/favicon.svg" alt="" width="22" height="22">Cytrence Kiwi</strong>
   <span id="agent" class="pill">Agent: ...</span>
   <button id="pause" type="button">Pause agent</button>
   <label id="autoLabel" title="Pause the agent as soon as you click, scroll, or type in the viewer"><input id="auto" type="checkbox" checked> Take over when I use it</label>

@@ -10,6 +10,7 @@ import { chordFromCodes, textToKeystrokes } from "./keys.js";
 import { type Kiwi, MAX_TEXT_LENGTH } from "./kiwi.js";
 import { type AgentHooks, VERSION, createKiwiServer } from "./tools.js";
 import type { Snapshot } from "./video.js";
+import { ICON_SVG } from "./icon.js";
 import { VIEWER_HTML } from "./viewer.js";
 
 /** Default viewer port, for `serve` and for stdio sessions. Override with --port or KIWI_PORT. */
@@ -244,6 +245,11 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
           "X-Frame-Options": "DENY",
         });
         res.end(method === "HEAD" ? undefined : VIEWER_HTML);
+        return;
+      }
+      if (url.pathname === "/favicon.svg") {
+        res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-cache" });
+        res.end(method === "HEAD" ? undefined : ICON_SVG);
         return;
       }
       if (url.pathname === "/stream.mjpg") return streamVideo(req, res);
