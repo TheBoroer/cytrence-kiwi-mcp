@@ -249,6 +249,7 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
       if (url.pathname === "/stream.mjpg") return streamVideo(req, res);
       if (url.pathname === "/events") return streamEvents(res);
       if (url.pathname === "/owner") return sendJson(res, 200, ownerInfo());
+      if (url.pathname === "/device") return sendDevice(res);
     }
 
     throw new HttpError(404, "Not found");
@@ -299,6 +300,15 @@ export async function serve(kiwi: Kiwi, options: ServeOptions = {}): Promise<Run
     }
     state.videoError = undefined;
     broadcastStatus();
+  }
+
+  /** What the viewer's Kiwi panel shows. */
+  async function sendDevice(res: ServerResponse): Promise<void> {
+    try {
+      sendJson(res, 200, await kiwi.deviceStatus());
+    } catch (err) {
+      throw new HttpError(502, (err as Error).message);
+    }
   }
 
   function streamEvents(res: ServerResponse): void {

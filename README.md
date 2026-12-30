@@ -148,7 +148,7 @@ expose the port to a network.
 | `press_keys` | Press a key or shortcut: `enter`, `cmd+space`, `ctrl+alt+delete`, `shift+tab`, `f5`... |
 | `release_all` | Release every key and button (if something seems stuck). |
 | `set_hid_mode` | Switch between normal HID and legacy boot-protocol HID (some BIOS screens need legacy). |
-| `device_info` | Live viewer link, Kiwi model, firmware and bootloader versions, ports in use, and recent device log lines. |
+| `device_info` | Live viewer link, Kiwi model, firmware and bootloader versions, temperature, which extras it has (Kiwi+ Net's network link and so on), ports in use, and recent device log lines. |
 | `open_viewer` | Open the live viewer in your browser, unless a viewer tab is already open. |
 | `take_over` | Take the Kiwi from another agent session (stdio only, after you agree). |
 

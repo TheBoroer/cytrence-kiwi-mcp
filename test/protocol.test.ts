@@ -9,7 +9,9 @@ import {
   crc8,
   encodeFrame,
   keyboardReport,
+  KiwiFeature,
   parseKiwiInfo,
+  parseKiwiState,
   parseLogMessage,
   relativeMouseReport,
 } from "../src/protocol.js";
@@ -84,6 +86,31 @@ test("parseKiwiInfo reads model, versions, and builds from a real reply", () => 
   assert.equal(info.bootVersion, "2.8");
   assert.equal(info.bootBuild, "2026.03.02T23:06:34Z");
   assert.deepEqual(info.firmwareBuilds, ["2026.03.02T23:06:34Z", "2026.07.17T17:56:20Z"]);
+});
+
+test("parseKiwiInfo reads which extras a Kiwi has", () => {
+  const standard = parseKiwiInfo(Buffer.from(REAL_INFO_BODY, "hex"));
+  assert.deepEqual([standard.sku, standard.features, standard.sidePins, standard.networkMacs], [1, 0, 0, undefined]);
+
+  // The same body with the fields a Kiwi+ Net v2 fills in (made-up MAC addresses).
+  const body = Buffer.from(REAL_INFO_BODY, "hex");
+  Buffer.from("020000000001" + "020000000002", "hex").copy(body, 0x30);
+  Buffer.from("021000000003", "hex").copy(body, 0x7e);
+  const net = parseKiwiInfo(body);
+  assert.deepEqual([net.sku, net.features, net.sidePins], [2, KiwiFeature.Network, 3]);
+  assert.deepEqual(net.networkMacs, { host: "02:00:00:00:00:01", target: "02:00:00:00:00:02" });
+});
+
+test("parseKiwiState reads temperature, network link, and pins", () => {
+  // Real body from a Kiwi+ Net v2 with the link on and no pins set up.
+  assert.deepEqual(parseKiwiState(Buffer.from("010000000000000000310001", "hex")), {
+    temperatureC: 49,
+    networkLink: true,
+    pins: [undefined, undefined, undefined, undefined],
+  });
+  const pins = parseKiwiState(Buffer.from("0100000000000000" + "0e310000", "hex"))?.pins;
+  assert.deepEqual(pins, ["low", "high", undefined, undefined]);
+  assert.equal(parseKiwiState(Buffer.alloc(4)), undefined);
 });
 
 test("parseKiwiInfo degrades gracefully on short bodies", () => {
