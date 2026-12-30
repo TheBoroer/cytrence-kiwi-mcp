@@ -168,7 +168,9 @@ All settings are optional environment variables.
 | `KIWI_CAPTURE_SIZE` | `1920x1080` | Capture mode requested from the Kiwi. |
 | `KIWI_SCREENSHOT_WIDTH` | `1280` | Width of screenshots sent to the agent (height keeps the aspect ratio). |
 | `KIWI_VIDEO_IDLE_MS` | `60000` | Stop the background ffmpeg stream after this much idle time. `0` runs ffmpeg once per screenshot. The stream stays up while a viewer is open. |
-| `KIWI_VIDEO_FPS` | `10` (`20` under `serve`) | Frames per second of the background stream. |
+| `KIWI_VIDEO_FPS` | `10` | Frames per second kept ready for the agent's screenshots. |
+| `KIWI_VIEWER_WIDTH` | `1920` | Width of the live viewer's video. The agent's screenshots keep their own size. |
+| `KIWI_VIEWER_FPS` | `30` | Frames per second of the live viewer's video, up to 60. Lower it (or the width) if ffmpeg uses too much CPU while a viewer is open. |
 | `KIWI_PORT` | `7523` | Viewer port (same as `--port`). Stdio sessions also use it to tell which one has the Kiwi, so give every session the same port. |
 | `KIWI_INVERT_SCROLL` | off | Flip scroll direction, for targets with natural scrolling. |
 | `KIWI_KEY_DELAY_MS` | `12` | Delay between keyboard reports while typing. |

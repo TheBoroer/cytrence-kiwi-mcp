@@ -74,6 +74,8 @@ export class Kiwi {
       outputWidth: config.screenshotWidth,
       idleStopMs: config.videoIdleMs,
       streamFps: config.streamFps,
+      viewerWidth: config.viewerWidth,
+      viewerFps: config.viewerFps,
       detectBars: config.detectBars,
     });
     const [cw, ch] = config.captureSize.split("x").map(Number);

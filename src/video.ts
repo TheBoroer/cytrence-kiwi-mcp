@@ -1,4 +1,4 @@
-import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessByStdio, execFile, spawn } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { promisify } from "node:util";
@@ -16,6 +16,10 @@ export interface VideoOptions {
   outputWidth?: number;
   /** Frames per second kept flowing while the stream is warm. */
   streamFps?: number;
+  /** Width of the frames sent to subscribers (the live viewer). */
+  viewerWidth?: number;
+  /** Frames per second sent to subscribers. */
+  viewerFps?: number;
   /** Stop the background ffmpeg after this long without a screenshot. 0 disables streaming (one ffmpeg per shot). */
   idleStopMs?: number;
   jpegQuality?: number;
@@ -63,12 +67,17 @@ const BAR_LUMA = 24;
 export class VideoCapture {
   private proc: ChildProcessByStdio<null, Readable, Readable> | undefined;
   private latest: Snapshot | undefined;
+  private latestViewer: Snapshot | undefined;
+  /** Whether the running ffmpeg also makes the viewer's larger frames. */
+  private viewerStream = false;
   private waiters: Array<{ after: number; resolve: (s: Snapshot) => void; reject: (e: Error) => void }> = [];
   private readonly subscribers = new Set<(snap: Snapshot) => void>();
   private starting: Promise<void> | undefined;
   private restartTimer: NodeJS.Timeout | undefined;
   private idleTimer: NodeJS.Timeout | undefined;
   private stderrTail: string[] = [];
+  /** Counts `stop()` calls, so a restart in progress knows it was cancelled. */
+  private stops = 0;
   private resolvedDevice: string | undefined;
   /** The target's picture inside the frame; undefined until the first successful check. */
   private area: FrameArea | undefined;
@@ -83,9 +92,12 @@ export class VideoCapture {
       ffmpegPath: options.ffmpegPath ?? "ffmpeg",
       device: options.device,
       captureSize: options.captureSize ?? "1920x1080",
-      captureFps: options.captureFps ?? 30,
+      // The Kiwi offers 30 and 60; only open it at 60 when the viewer asks for more than 30.
+      captureFps: options.captureFps ?? ((options.viewerFps ?? 30) > 30 ? 60 : 30),
       outputWidth: options.outputWidth ?? 1280,
       streamFps: options.streamFps ?? 10,
+      viewerWidth: options.viewerWidth ?? 1920,
+      viewerFps: options.viewerFps ?? 30,
       idleStopMs: options.idleStopMs ?? 60_000,
       jpegQuality: options.jpegQuality ?? 4,
       detectBars: options.detectBars ?? true,
@@ -143,20 +155,22 @@ export class VideoCapture {
   }
 
   /**
-   * Calls `listener` with every streamed frame (the live viewer uses this). The stream
-   * stays up while anyone is subscribed and is restarted if ffmpeg dies. Resolves with
-   * an unsubscribe function once ffmpeg has been started.
+   * Calls `listener` with every viewer frame, which are larger and more frequent than the
+   * agent's screenshots. The stream stays up while anyone is subscribed and is restarted if
+   * ffmpeg dies. Resolves with an unsubscribe function once ffmpeg has been started.
    */
   async subscribe(listener: (snap: Snapshot) => void): Promise<() => void> {
     this.subscribers.add(listener);
     clearTimeout(this.idleTimer);
     try {
       await this.ensureStream();
+      // The agent's stream was already up without viewer frames: swap it for one that has both.
+      if (!this.viewerStream) await this.restartStream();
     } catch (err) {
       this.unsubscribe(listener);
       throw err;
     }
-    if (this.latest && Date.now() - this.latest.capturedAt < 1000) listener(this.latest);
+    if (this.latestViewer && Date.now() - this.latestViewer.capturedAt < 1000) listener(this.latestViewer);
     return () => this.unsubscribe(listener);
   }
 
@@ -165,6 +179,7 @@ export class VideoCapture {
   }
 
   stop(): void {
+    this.stops++;
     clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
     clearTimeout(this.restartTimer);
@@ -198,46 +213,58 @@ export class VideoCapture {
     return this.starting;
   }
 
+  /** Replaces the running ffmpeg. Waits for the old one to let go of the device first. */
+  private restartStream(): Promise<void> {
+    this.starting ??= (async () => {
+      const stops = this.stops;
+      const old = this.proc;
+      this.proc = undefined;
+      if (old) await terminate(old);
+      if (this.stops !== stops) throw new Error("Video was stopped");
+      await this.startStream();
+    })().finally(() => {
+      this.starting = undefined;
+    });
+    return this.starting;
+  }
+
   private async startStream(): Promise<void> {
-    const args = [
-      ...(await this.inputArgs()),
+    const input = await this.inputArgs();
+    const output = (fps: number, width: number, pipe: number) => [
+      "-map",
+      "0:v",
       "-vf",
-      `fps=${this.opts.streamFps},scale=${this.opts.outputWidth}:-2`,
+      `fps=${fps},scale=${width}:-2`,
       "-c:v",
       "mjpeg",
       "-q:v",
       String(this.opts.jpegQuality),
       "-f",
       "image2pipe",
-      "pipe:1",
+      `pipe:${pipe}`,
     ];
+    // Only one process can read the capture device, so one ffmpeg makes both sizes. The
+    // viewer's is skipped while nobody watches, which keeps an agent on its own cheap.
+    const viewer = this.subscribers.size > 0;
+    const args = [...input, ...output(this.opts.streamFps, this.opts.outputWidth, 1)];
+    if (viewer) args.push(...output(this.opts.viewerFps, this.opts.viewerWidth, 3));
     this.log(`starting ffmpeg ${args.join(" ")}`);
-    const proc = spawn(this.opts.ffmpegPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawn(this.opts.ffmpegPath, args, {
+      stdio: ["ignore", "pipe", "pipe", viewer ? "pipe" : "ignore"],
+    }) as ChildProcessByStdio<null, Readable, Readable>;
     this.proc = proc;
+    this.viewerStream = viewer;
     this.stderrTail = [];
 
-    let pending: Buffer = Buffer.alloc(0);
-    proc.stdout.on("data", (chunk: Buffer) => {
-      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      for (;;) {
-        const start = pending.indexOf(SOI);
-        if (start === -1) {
-          pending = Buffer.alloc(0);
-          break;
-        }
-        const end = pending.indexOf(EOI, start + 2);
-        if (end === -1) {
-          pending = pending.subarray(start);
-          break;
-        }
-        this.onFrame(Buffer.from(pending.subarray(start, end + 2)));
-        pending = pending.subarray(end + 2);
-      }
-    });
+    proc.stdout.on("data", jpegSplitter((jpeg) => this.onFrame(jpeg)));
+    const viewerPipe = proc.stdio[3] as Readable | null | undefined;
+    viewerPipe?.on("data", jpegSplitter((jpeg) => this.onViewerFrame(jpeg)));
+    viewerPipe?.on("error", () => undefined); // The exit handler below reports what went wrong.
     proc.stderr.on("data", (chunk: Buffer) => this.pushStderr(chunk));
     proc.on("error", (err) => this.failStream(new Error(`Could not start ffmpeg: ${err.message}`), proc));
     proc.on("exit", (code, signal) => {
-      if (signal === "SIGTERM" && this.proc !== proc) return;
+      // Stopped or replaced on purpose: whoever is waiting gets a frame from the next one.
+      if (this.proc !== proc) return;
       this.failStream(new Error(`ffmpeg exited (code ${code}, signal ${signal}). ${this.ffmpegHint()}`), proc);
     });
   }
@@ -251,6 +278,13 @@ export class VideoCapture {
     const ready = this.waiters.filter((w) => snap.capturedAt > w.after);
     this.waiters = this.waiters.filter((w) => snap.capturedAt <= w.after);
     for (const w of ready) w.resolve(snap);
+  }
+
+  private onViewerFrame(jpeg: Buffer): void {
+    const size = jpegSize(jpeg);
+    if (!size) return;
+    const snap: Snapshot = { jpeg, ...size, capturedAt: Date.now() };
+    this.latestViewer = snap;
     for (const listener of this.subscribers) listener(snap);
   }
 
@@ -411,6 +445,44 @@ export class VideoCapture {
         : "";
     return `${tail ? `ffmpeg said: ${tail}.` : ""}${permission}`;
   }
+}
+
+/** Turns chunks of an MJPEG byte stream into whole JPEGs. */
+export function jpegSplitter(onJpeg: (jpeg: Buffer) => void): (chunk: Buffer) => void {
+  let pending: Buffer = Buffer.alloc(0);
+  return (chunk) => {
+    pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    for (;;) {
+      const start = pending.indexOf(SOI);
+      if (start === -1) {
+        // Keep a trailing 0xff: the marker may be split across two chunks.
+        pending = pending.at(-1) === 0xff ? pending.subarray(-1) : Buffer.alloc(0);
+        return;
+      }
+      const end = pending.indexOf(EOI, start + 2);
+      if (end === -1) {
+        pending = pending.subarray(start);
+        return;
+      }
+      onJpeg(Buffer.from(pending.subarray(start, end + 2)));
+      pending = pending.subarray(end + 2);
+    }
+  };
+}
+
+/** Ends an ffmpeg process and waits until it is gone, killing it if it hangs. */
+async function terminate(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const kill = setTimeout(() => proc.kill("SIGKILL"), 1_000);
+    const giveUp = setTimeout(resolve, 2_000);
+    proc.once("exit", () => {
+      clearTimeout(kill);
+      clearTimeout(giveUp);
+      resolve();
+    });
+    proc.kill("SIGTERM");
+  });
 }
 
 /** Finds the Kiwi's capture device by name ("Cytrence Kiwi (<serial>)"). */
