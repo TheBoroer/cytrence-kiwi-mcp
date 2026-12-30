@@ -1,13 +1,19 @@
+import { execFile } from "node:child_process";
+import { networkInterfaces } from "node:os";
+import { promisify } from "node:util";
 import type { KiwiConfig } from "./config.js";
 import { type KeyChord, parseChord, textToKeystrokes } from "./keys.js";
 import { KiwiLink, sleep } from "./link.js";
 import {
   ABS_MAX,
+  KiwiFeature,
+  type KiwiInfo,
   MouseButton,
   MsgType,
   absoluteMouseReport,
   keyboardReport,
 } from "./protocol.js";
+import { Settings } from "./settings.js";
 import { type FrameArea, type Snapshot, VideoCapture } from "./video.js";
 
 export type ButtonName = "left" | "right" | "middle" | "back" | "forward";
@@ -28,6 +34,24 @@ const MULTI_CLICK_GAP_MS = 80;
 const SCROLL_STEP_MS = 25;
 
 export const MAX_TEXT_LENGTH = 5000;
+
+/** What the Kiwi itself reports: which extras it has, and how they are doing. */
+export interface DeviceStatus {
+  model: string;
+  firmware?: string;
+  bootloader?: string;
+  temperatureC?: number;
+  features: { network: boolean; sharedUsb: boolean; sharedStorage: boolean; sidePins: number };
+  /** Kiwi+ Net only. */
+  network?: {
+    /** Undefined when the firmware doesn't say. */
+    on?: boolean;
+    /** This computer's end: undefined while the adapter isn't there. */
+    hostInterface?: string;
+    hostAddresses: string[];
+    targetMac?: string;
+  };
+}
 
 /** [pan, wheel] per notch, HID convention (no natural scrolling). */
 const SCROLL_VECTORS: Record<ScrollDirection, [number, number]> = {
@@ -65,7 +89,10 @@ export class Kiwi {
   /** Last absolute position sent (0..32767), so scrolls and clicks without coordinates stay put. */
   private abs: { x: number; y: number } | undefined;
 
-  constructor(private readonly config: KiwiConfig) {
+  constructor(
+    private readonly config: KiwiConfig,
+    readonly settings: Settings = new Settings(config),
+  ) {
     this.link = new KiwiLink({ path: config.serialPort, baudRate: config.baudRate, idleCloseMs: config.serialIdleMs });
     this.video = new VideoCapture({
       ffmpegPath: config.ffmpegPath,
@@ -74,7 +101,7 @@ export class Kiwi {
       outputWidth: config.screenshotWidth,
       idleStopMs: config.videoIdleMs,
       streamFps: config.streamFps,
-      detectBars: config.detectBars,
+      detectBars: () => settings.get("detectBars"),
     });
     const [cw, ch] = config.captureSize.split("x").map(Number);
     const aspect = cw && ch ? ch / cw : 9 / 16;
@@ -106,6 +133,58 @@ export class Kiwi {
   async screenshotAfterSettle(): Promise<Snapshot> {
     await sleep(this.config.settleMs);
     return this.screenshot();
+  }
+
+  /** Asks the Kiwi which extras it has and how they are doing. */
+  async deviceStatus(): Promise<DeviceStatus> {
+    const info = await this.link.requestInfo();
+    const has = (feature: number) => ((info.features ?? 0) & feature) !== 0;
+    const features = {
+      network: has(KiwiFeature.Network),
+      sharedUsb: has(KiwiFeature.SharedUsb),
+      sharedStorage: has(KiwiFeature.SharedStorage),
+      sidePins: info.sidePins ?? 0,
+    };
+    // Models without extras have never been seen answering this, so don't make them wait for it.
+    const plain = !info.features && !info.sidePins;
+    const state = plain ? undefined : await this.link.requestState();
+    return {
+      model: info.model,
+      firmware: info.firmwareVersion ? `${info.firmwareVersion} (${info.firmwareBuild})` : info.firmwareBuilds.join(", "),
+      bootloader: info.bootVersion ? `${info.bootVersion} (${info.bootBuild})` : undefined,
+      temperatureC: state?.temperatureC,
+      features,
+      network: features.network ? { on: state?.networkLink, ...(await hostNetwork(info)) } : undefined,
+    };
+  }
+
+  /** Types on the serial console wired to the side pins. */
+  async sendUart(text: string): Promise<void> {
+    await this.requireUart();
+    await this.link.sendUart(Buffer.from(text, "utf8"));
+  }
+
+  /** Sends `text`, if any, then collects what the serial console prints for `waitMs`. */
+  async exchangeUart(text: string | undefined, waitMs: number): Promise<string> {
+    await this.requireUart();
+    const stop = await this.link.listenUart(() => undefined);
+    try {
+      if (text) await this.link.sendUart(Buffer.from(text, "utf8"));
+      await sleep(waitMs);
+    } finally {
+      stop();
+    }
+    return plainText(this.link.takeUart().toString("utf8"));
+  }
+
+  async listenUart(listener: (data: Buffer) => void): Promise<() => void> {
+    await this.requireUart();
+    return this.link.listenUart(listener);
+  }
+
+  private async requireUart(): Promise<void> {
+    const info = this.link.info ?? (await this.link.requestInfo());
+    if (!info.sidePins) throw new Error(`This Kiwi (${info.model}) has no side pins, so no serial console`);
   }
 
   async close(): Promise<void> {
@@ -188,7 +267,7 @@ export class Kiwi {
   async scroll(opts: { x?: number; y?: number; direction: ScrollDirection; amount?: number }): Promise<void> {
     const amount = Math.max(1, Math.min(50, Math.round(opts.amount ?? 3)));
     const [pan, wheel] = SCROLL_VECTORS[opts.direction];
-    const flip = this.config.invertScroll ? -1 : 1;
+    const flip = this.settings.get("invertScroll") ? -1 : 1;
 
     await this.link.exclusive(async () => {
       const pos = this.positionFor(opts.x, opts.y);
@@ -292,7 +371,7 @@ export class Kiwi {
 
   /** Scrolls at a screen fraction: positive `down` reveals content further down, positive `right` further right. */
   async wheel(fx: number, fy: number, down: number, right: number, buttons = 0): Promise<void> {
-    const flip = this.config.invertScroll ? -1 : 1;
+    const flip = this.settings.get("invertScroll") ? -1 : 1;
     const pos = fractionToAbs(fx, fy, this.video.activeArea);
     await this.link.exclusive(async () => {
       await this.link.send(
@@ -342,4 +421,39 @@ export class Kiwi {
     await this.link.send(MsgType.AbsoluteMouse, absoluteMouseReport(buttons, x, y));
     this.abs = { x, y };
   }
+}
+
+/** Finds this computer's end of the Kiwi+ Net link by its MAC address. */
+async function hostNetwork(
+  info: KiwiInfo,
+): Promise<{ hostInterface?: string; hostAddresses: string[]; targetMac?: string }> {
+  const mac = info.networkMacs?.host;
+  // macOS gives Node (and ifconfig, when Node runs it) 02:00:00:00:00:00 for every adapter.
+  const real = process.platform === "darwin" ? await hardwarePortMacs() : new Map<string, string>();
+  for (const [name, addresses] of Object.entries(networkInterfaces())) {
+    const mine = (addresses ?? []).filter((a) => (real.get(name) ?? a.mac).toLowerCase() === mac);
+    if (mine.length) {
+      return { hostInterface: name, hostAddresses: mine.map((a) => a.address), targetMac: info.networkMacs?.target };
+    }
+  }
+  return { hostAddresses: [], targetMac: info.networkMacs?.target };
+}
+
+async function hardwarePortMacs(): Promise<Map<string, string>> {
+  const { stdout } = await promisify(execFile)("/usr/sbin/networksetup", ["-listallhardwareports"]).catch(() => ({ stdout: "" }));
+  return parseHardwarePorts(stdout);
+}
+
+/** Adapter name to MAC address, from `networksetup -listallhardwareports`. */
+export function parseHardwarePorts(text: string): Map<string, string> {
+  return new Map(
+    [...text.matchAll(/^Device: (\S+)\nEthernet Address: ([0-9a-f:]{17})$/gim)].map((m) => [m[1]!, m[2]!]),
+  );
+}
+
+/** Drops terminal escape sequences (colors, cursor moves) and carriage returns. */
+export function plainText(text: string): string {
+  return text
+    .replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g, "")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 }

@@ -4,9 +4,12 @@ import {
   FrameDecoder,
   INFO_REQUEST_BODY,
   type KiwiInfo,
+  type KiwiState,
   MsgType,
+  STATE_REQUEST_BODY,
   encodeFrame,
   parseKiwiInfo,
+  parseKiwiState,
   parseLogMessage,
 } from "./protocol.js";
 
@@ -32,6 +35,10 @@ export interface DeviceLogEntry {
   level: number;
   text: string;
 }
+
+/** The official app sends at most this much per frame. */
+const UART_CHUNK = 256;
+const UART_BACKLOG = 64 * 1024;
 
 interface Waiter {
   type: number;
@@ -76,6 +83,9 @@ export class KiwiLink {
   private readonly log: (message: string) => void;
   /** Why the port must stay closed, while suspended. */
   private suspended: string | undefined;
+  /** Serial console output nobody has read yet. */
+  private uartBacklog: Buffer = Buffer.alloc(0);
+  private readonly uartListeners = new Set<(data: Buffer) => void>();
 
   constructor(private readonly options: LinkOptions = {}) {
     this.log = options.log ?? ((m) => console.error(`[kiwi] ${m}`));
@@ -113,6 +123,46 @@ export class KiwiLink {
     const run = this.queue.then(tracked, tracked);
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Passes on serial console output as it arrives, and keeps the port open for it until the
+   * returned function is called. Output while the port is closed is lost.
+   */
+  async listenUart(listener: (data: Buffer) => void): Promise<() => void> {
+    this.active++;
+    clearTimeout(this.idleTimer);
+    let listening = true;
+    const stop = () => {
+      if (!listening) return;
+      listening = false;
+      this.uartListeners.delete(listener);
+      this.active--;
+      this.scheduleIdleClose();
+    };
+    this.uartListeners.add(listener);
+    try {
+      await this.open();
+    } catch (err) {
+      stop();
+      throw err;
+    }
+    return stop;
+  }
+
+  async sendUart(data: Uint8Array): Promise<void> {
+    await this.exclusive(async () => {
+      for (let at = 0; at < data.length; at += UART_CHUNK) {
+        await this.send(MsgType.Uart, data.subarray(at, at + UART_CHUNK));
+      }
+    });
+  }
+
+  /** Serial console output since the last call, up to the latest 64 KB. */
+  takeUart(): Buffer {
+    const data = this.uartBacklog;
+    this.uartBacklog = Buffer.alloc(0);
+    return data;
   }
 
   private scheduleIdleClose(): void {
@@ -215,6 +265,17 @@ export class KiwiLink {
     });
   }
 
+  /** Asks for temperature, network link, and pins. Undefined when the firmware doesn't answer. */
+  requestState(timeoutMs = 600): Promise<KiwiState | undefined> {
+    return this.exclusive(async () => {
+      await this.open();
+      const reply = this.waitFor(MsgType.KiwiState, timeoutMs);
+      await this.send(MsgType.InfoRequest, STATE_REQUEST_BODY);
+      const frame = await reply;
+      return frame && parseKiwiState(frame.body);
+    });
+  }
+
   private async requestInfoUnlocked(attempts: number, timeoutMs: number): Promise<KiwiInfo> {
     for (let attempt = 1; attempt <= attempts; attempt++) {
       const reply = this.waitFor(MsgType.KiwiInfo, timeoutMs);
@@ -255,6 +316,10 @@ export class KiwiLink {
         const { level, text } = parseLogMessage(frame.body);
         this.logs.push({ at: new Date().toISOString(), level, text });
         if (this.logs.length > 200) this.logs.splice(0, this.logs.length - 200);
+      }
+      if (frame.type === MsgType.Uart) {
+        this.uartBacklog = Buffer.concat([this.uartBacklog, frame.body]).subarray(-UART_BACKLOG);
+        for (const listener of this.uartListeners) listener(frame.body);
       }
       const matched = this.waiters.filter((w) => w.type === frame.type);
       this.waiters = this.waiters.filter((w) => w.type !== frame.type);

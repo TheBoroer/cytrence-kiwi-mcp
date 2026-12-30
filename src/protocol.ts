@@ -20,6 +20,8 @@ export const MAX_BODY_LENGTH = 4096;
 export const MsgType = {
   Hello: 0x32,
   KiwiInfo: 0x64,
+  /** Temperature, network link, and side pins. Sent in reply to a state request. */
+  KiwiState: 0x65,
   /** Persistent 20-byte device config, written to flash. Not used by this server. */
   KiwiConfig: 0x78,
   /** Target USB function toggles: body [deviceType, enable]. Not used by this server. */
@@ -29,6 +31,8 @@ export const MsgType = {
   Keyboard: 0x190,
   RelativeMouse: 0x19a,
   AbsoluteMouse: 0x19b,
+  /** Bytes to and from the UART on the side pins. */
+  Uart: 0x1ff,
   /** body [1] = legacy/boot-protocol HID (BIOS-friendly), [0] = normal report protocol. */
   HidBootMode: 0x1ae,
 } as const;
@@ -158,8 +162,32 @@ export function relativeMouseReport(buttons: number, dx: number, dy: number, whe
 /** Body of the 0xC8 info request, as sent by the official app. */
 export const INFO_REQUEST_BODY = Buffer.from([0x01, 0x00]);
 
+/**
+ * Body of a 0xC8 that asks for KiwiState instead. The official app sends it once it has
+ * accepted the KiwiInfo.
+ */
+export const STATE_REQUEST_BODY = Buffer.from([0x02, 0x00]);
+
+/** Bits of `KiwiInfo.features`: hardware that only some models have. */
+export const KiwiFeature = {
+  /** USB port that switches between the two computers (Kiwi+ USB). */
+  SharedUsb: 1 << 2,
+  /** Built-in drive that switches between the two computers (Kiwi+ Drive). */
+  SharedStorage: 1 << 3,
+  /** Wired network between the two computers (Kiwi+ Net). */
+  Network: 1 << 4,
+} as const;
+
 export interface KiwiInfo {
   model: string;
+  /** Product line: 1 is the Standard, 2 a Kiwi+. */
+  sku?: number;
+  /** `KiwiFeature` bits. 0 on models without extras. */
+  features?: number;
+  /** Side pins for UART, GPIO, and ATX. 0 on models without them. */
+  sidePins?: number;
+  /** MAC addresses of the Kiwi+ Net's two adapters. */
+  networkMacs?: { host: string; target: string };
   /** Application firmware, e.g. "2.10". */
   firmwareVersion?: string;
   firmwareBuild?: string;
@@ -175,11 +203,15 @@ export interface KiwiInfo {
  * KiwiInfo body layout (132 bytes, firmware 2.10), as far as it is known:
  *   0x0C  model string, NUL-terminated ("Kiwi (v1.1/B)")
  *   0x4C  u16 boot major, u16 boot minor, then build timestamp string at 0x50
+ *   0x30  MAC address of the host's network adapter, then the target's at 0x36 (Kiwi+ Net)
  *   0x65  u16 firmware major, u16 firmware minor, then build timestamp string at 0x69
+ *   0x7E  u8 sku, u32 features, u8 number of side pins
  */
 const INFO_MODEL_OFFSET = 0x0c;
 const INFO_BOOT_VERSION_OFFSET = 0x4c;
 const INFO_FIRMWARE_VERSION_OFFSET = 0x65;
+const INFO_MACS_OFFSET = 0x30;
+const INFO_HARDWARE_OFFSET = 0x7e;
 
 /** Pulls the readable fields out of a 0x64 KiwiInfo body (model string + firmware build timestamps). */
 export function parseKiwiInfo(body: Buffer): KiwiInfo {
@@ -192,8 +224,15 @@ export function parseKiwiInfo(body: Buffer): KiwiInfo {
     "unknown";
   const boot = versionAt(body, INFO_BOOT_VERSION_OFFSET);
   const firmware = versionAt(body, INFO_FIRMWARE_VERSION_OFFSET);
+  const hardware = body.length >= INFO_HARDWARE_OFFSET + 6 ? body.subarray(INFO_HARDWARE_OFFSET) : undefined;
+  const features = hardware?.readUInt32LE(1);
+  const hasMacs = features !== undefined && (features & KiwiFeature.Network) !== 0;
   return {
     model,
+    sku: hardware?.readUInt8(0),
+    features,
+    sidePins: hardware?.readUInt8(5),
+    networkMacs: hasMacs ? { host: macAt(body, INFO_MACS_OFFSET), target: macAt(body, INFO_MACS_OFFSET + 6) } : undefined,
     firmwareVersion: firmware?.version,
     firmwareBuild: firmware?.build,
     bootVersion: boot?.version,
@@ -209,6 +248,33 @@ function versionAt(body: Buffer, offset: number): { version: string; build: stri
   const build = cString(body.subarray(offset + 4));
   if (!/^\d{4}\.\d{2}\.\d{2}T[\d:]+Z?$/.test(build)) return undefined;
   return { version: `${body.readUInt16LE(offset)}.${body.readUInt16LE(offset + 2)}`, build };
+}
+
+function macAt(body: Buffer, offset: number): string {
+  return [...body.subarray(offset, offset + 6)].map((b) => b.toString(16).padStart(2, "0")).join(":");
+}
+
+export interface KiwiState {
+  temperatureC: number;
+  /** Whether the Kiwi+ Net's link between the two computers is on. */
+  networkLink: boolean;
+  /** Level of each side pin. Undefined for pins that aren't set up. */
+  pins: Array<"high" | "low" | undefined>;
+}
+
+/** KiwiState body: 8 bytes not decoded, then u8 pin levels, temperature, shared USB location, network link. */
+export function parseKiwiState(body: Buffer): KiwiState | undefined {
+  if (body.length < 12) return undefined;
+  const levels = body.readUInt8(8);
+  return {
+    temperatureC: body.readUInt8(9),
+    networkLink: body.readUInt8(11) !== 0,
+    // Two bits per pin: level, then whether the pin is in use.
+    pins: [0, 1, 2, 3].map((pin) => {
+      const bits = (levels >> (pin * 2)) & 3;
+      return bits & 2 ? (bits & 1 ? "high" : "low") : undefined;
+    }),
+  };
 }
 
 /** Device log frames (0x12C): u16 level followed by a NUL-terminated string. */

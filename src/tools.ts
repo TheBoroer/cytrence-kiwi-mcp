@@ -318,11 +318,36 @@ export function createKiwiServer(kiwi: Kiwi, hooks?: AgentHooks): McpServer {
   );
 
   server.registerTool(
+    "serial_console",
+    {
+      title: "Use the serial console",
+      description:
+        'Read and type on a serial console (UART) wired to the Kiwi\'s side pins, e.g. a router or a single-board computer. Returns what was printed since the last call, waiting `wait_ms` for an answer. End a command with "\\n". Works only once the user has allowed it in the live viewer. No output usually means nothing is wired, or that UART isn\'t switched on in the Kiwi: that is done once in the official Cytrence app.',
+      inputSchema: z.object({
+        text: z.string().max(MAX_TEXT_LENGTH).optional().describe("Text to send. Omit to only read"),
+        wait_ms: z.number().int().min(0).max(30_000).optional().describe("How long to collect output (default 1000)"),
+      }),
+      annotations: inputAnnotations,
+    },
+    async ({ text, wait_ms }) => {
+      let output = "";
+      const result = await act(async () => {
+        kiwi.settings.require("agentUart");
+        // Terminals send a carriage return for Enter.
+        output = await kiwi.exchangeUart(text?.replace(/\r?\n/g, "\r"), wait_ms ?? 1000);
+        return text ? `Sent ${text.length} characters to the serial console` : "Read the serial console";
+      }, false);
+      if (!result.isError) result.content.push({ type: "text", text: output || "(no output)" });
+      return result;
+    },
+  );
+
+  server.registerTool(
     "device_info",
     {
       title: "Kiwi device info",
       description:
-        "Report the live viewer link, the Kiwi's model and firmware, serial port, capture device, and recent device log lines. Useful for troubleshooting.",
+        "Report the live viewer link, the Kiwi's model, firmware, temperature, and extras (such as the Kiwi+ Net's network link), serial port, capture device, and recent device log lines. Useful for troubleshooting.",
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -330,17 +355,11 @@ export function createKiwiServer(kiwi: Kiwi, hooks?: AgentHooks): McpServer {
       guarded(async () => {
         try {
           // Some firmware never answers the info request; report everything else anyway.
-          const info = await kiwi.link.requestInfo().catch((err: Error) => err);
+          const status = await kiwi.deviceStatus().catch((err: Error) => err);
           const videoDevice = await kiwi.video.describeDevice().catch((err: Error) => `unavailable: ${err.message}`);
           const details = {
             viewer: hooks?.viewerInfo?.()?.url,
-            ...(info instanceof Error
-              ? { model: `unavailable: ${info.message}` }
-              : {
-                  model: info.model,
-                  firmware: info.firmwareVersion ? `${info.firmwareVersion} (${info.firmwareBuild})` : info.firmwareBuilds.join(", "),
-                  bootloader: info.bootVersion ? `${info.bootVersion} (${info.bootBuild})` : undefined,
-                }),
+            ...(status instanceof Error ? { model: `unavailable: ${status.message}` } : status),
             serialPort: kiwi.link.path,
             videoDevice,
             screenshotSize: kiwi.screenSize,

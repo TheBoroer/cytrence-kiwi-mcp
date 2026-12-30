@@ -148,7 +148,8 @@ expose the port to a network.
 | `press_keys` | Press a key or shortcut: `enter`, `cmd+space`, `ctrl+alt+delete`, `shift+tab`, `f5`... |
 | `release_all` | Release every key and button (if something seems stuck). |
 | `set_hid_mode` | Switch between normal HID and legacy boot-protocol HID (some BIOS screens need legacy). |
-| `device_info` | Live viewer link, Kiwi model, firmware and bootloader versions, ports in use, and recent device log lines. |
+| `serial_console` | Read and type on a serial console wired to the Kiwi's side pins. Off until you allow it in the viewer's Kiwi panel, and UART has to be switched on once in the Cytrence app. |
+| `device_info` | Live viewer link, Kiwi model, firmware and bootloader versions, temperature, which extras it has (Kiwi+ Net's network link and so on), ports in use, and recent device log lines. |
 | `open_viewer` | Open the live viewer in your browser, unless a viewer tab is already open. |
 | `take_over` | Take the Kiwi from another agent session (stdio only, after you agree). |
 
@@ -176,6 +177,7 @@ All settings are optional environment variables.
 | `KIWI_AUTO_RESUME_MS` | `15000` | After you take over in the viewer, give control back to the agent once you've sent no input for this long. `0` keeps it paused until you press Resume. |
 | `KIWI_HANDOVER_IDLE_MS` | `600000` | A session that hasn't used the Kiwi for this long, with no viewer open, hands it to another session without asking. |
 | `KIWI_DETECT_BARS` | on | Find black bars around the target's picture and map the mouse inside them. Set to `0` if the target's own screen has black edges that get mistaken for bars. |
+| `KIWI_SETTINGS_FILE` | `~/.config/cytrence-kiwi/settings.json` | Where the switches in the viewer's **Kiwi** panel are saved. What you switch there wins over the variables above. |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary. |
 
 ## Manual testing CLI
